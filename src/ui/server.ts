@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,13 @@ import { discoverModels, discoverModelsFromProvider } from '../providers/discove
 import { renderDashboardHtml } from './template.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const bundleMtimeMs = (() => {
+  try {
+    return Math.floor(statSync(fileURLToPath(import.meta.url)).mtimeMs);
+  } catch {
+    return 0;
+  }
+})();
 
 export interface UiServerOptions {
   readonly port?: number;
@@ -132,6 +139,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
   const csrfToken = randomBytes(24).toString('hex');
   const html = renderDashboardHtml(csrfToken);
   const distDir = options.distDir || __dirname;
+  let boundPort = requestedPort;
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -144,6 +152,17 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         const parsedUrl = new URL(req.url || '/', `http://${bindHost}`);
         const pathname = parsedUrl.pathname;
         const method = (req.method || 'GET').toUpperCase();
+
+        if (method === 'GET' && pathname === '/api/health') {
+          sendJson(res, 200, {
+            ok: true,
+            service: 'skill-orchestrator-ui',
+            pid: process.pid,
+            port: boundPort,
+            bundleMtimeMs,
+          });
+          return;
+        }
 
         if (method === 'GET' && pathname === '/') {
           res.writeHead(200, {
@@ -380,7 +399,11 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
           const mcpPath = join(distDir, 'mcp.js');
           let message = '';
           if (host === 'antigravity') {
-            const resInst = installAntigravityPlugin({ hookScriptPath: hookPath, logoSourcePath: resolveLogoFile(options.logoPath) });
+            const resInst = installAntigravityPlugin({
+              hookScriptPath: hookPath,
+              mcpScriptPath: mcpPath,
+              logoSourcePath: resolveLogoFile(options.logoPath),
+            });
             message = `Установлен плагин Antigravity: ${resInst.pluginDir}`;
           } else if (host === 'claude-code') {
             message = `Подключены хуки Claude Code: ${installClaudeCodeHooks({ hookScriptPath: hookPath })}`;
@@ -451,7 +474,6 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
       });
     });
 
-  let boundPort: number;
   try {
     boundPort = await listenOn(requestedPort);
   } catch (err) {

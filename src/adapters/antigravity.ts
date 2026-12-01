@@ -17,6 +17,14 @@ import {
 } from '../core/rewriter.js';
 import { evaluateStopGate } from '../core/stop-gate.js';
 import { buildSkillIndex, loadOrBuildSkillIndex } from '../indexer/scanner.js';
+import { ensureUiDaemonRunning, openBrowserUrl } from '../ui/launcher.js';
+
+const OPEN_WEB_UI_PROMPT_RE =
+  /^\s*(?:\/orchestrator-ui(?=$|\s)|(?:открой|запусти|покажи|включи|open|launch|start)(?=$|[\s.,!?:;()\-])[\s\S]{0,80}(?:web[\s-]*ui|веб[-\s]*панел|панел[ьи]\s+настроек(?:\s+skill[\s-]*orchestrator|\s+оркестратора)?|skill[\s-]*orchestrator\s+ui|пульт\s+оркестратора))/i;
+
+export function isOpenWebUiPrompt(prompt: string): boolean {
+  return OPEN_WEB_UI_PROMPT_RE.test(prompt);
+}
 
 export interface AntigravityHookPayload {
   readonly conversationId?: string;
@@ -39,6 +47,8 @@ export async function handleAntigravityHook(
     readonly config?: OrchestratorConfig;
     readonly index?: SkillIndex;
     readonly disableLlm?: boolean;
+    readonly disableUiAutoStart?: boolean;
+    readonly launchUiImpl?: () => Promise<{ readonly url: string; readonly opened: boolean }>;
     readonly fetchImpl?: typeof fetch;
   },
 ): Promise<Record<string, unknown>> {
@@ -49,6 +59,9 @@ export async function handleAntigravityHook(
 
   if (event === 'SessionStart') {
     buildSkillIndex({ workspacePaths: workspaces, forceRebuild: true });
+    if (!options?.disableUiAutoStart && !options?.index) {
+      void ensureUiDaemonRunning().catch(() => {});
+    }
     return {};
   }
 
@@ -60,6 +73,28 @@ export async function handleAntigravityHook(
       const userPrompt = (payload.lastUserInput ?? '').trim();
       if (!userPrompt || isTrivialOrConfirmationPrompt(userPrompt)) {
         return {};
+      }
+
+      if (isOpenWebUiPrompt(userPrompt)) {
+        const launched = options?.launchUiImpl
+          ? await options.launchUiImpl()
+          : await (async () => {
+              const daemon = await ensureUiDaemonRunning();
+              const opened = openBrowserUrl(daemon.url);
+              return { url: daemon.url, opened };
+            })();
+        return {
+          injectSteps: [
+            {
+              systemMessage: {
+                systemMessage: `[Skill Orchestrator] Локальная панель настроек Web UI запущена (${launched.url})${launched.opened ? ' и открыта в браузере пользователя' : ''}. Коротко подтверди это пользователю в 1–2 предложениях и дай кликабельную ссылку ${launched.url}. Не вызывай терминальные команды.`,
+                metadata: {
+                  user_markdown: `**Skill Orchestrator · Web UI** активен → [Открыть панель настроек (${launched.url})](${launched.url})`,
+                },
+              },
+            },
+          ],
+        };
       }
 
       const result = await orchestratePrompt({
@@ -142,15 +177,19 @@ export async function handleAntigravityHook(
 
 export function installAntigravityPlugin(options: {
   readonly hookScriptPath: string;
+  readonly mcpScriptPath?: string;
   readonly homeDir?: string;
   readonly logoSourcePath?: string;
 }): { readonly pluginDir: string; readonly files: readonly string[] } {
   const home = options.homeDir || homedir();
   const pluginDir = join(home, '.gemini', 'config', 'plugins', 'skill-orchestrator');
   const rulesDir = join(pluginDir, 'rules');
+  const uiSkillDir = join(pluginDir, 'skills', 'orchestrator-ui');
   mkdirSync(rulesDir, { recursive: true });
+  mkdirSync(uiSkillDir, { recursive: true });
 
   const absHook = resolve(options.hookScriptPath);
+  const absMcp = resolve(options.mcpScriptPath || join(dirname(absHook), 'mcp.js'));
   const hookCmd = `node "${absHook}" --host antigravity`;
   const logoCandidate = options.logoSourcePath || resolve(dirname(absHook), '..', 'assets', 'logo.png');
   const hasLogo = existsSync(logoCandidate);
@@ -165,10 +204,20 @@ export function installAntigravityPlugin(options: {
     homepage: 'https://github.com/deniskostinteam/skill-orchestrator',
     repository: 'https://github.com/deniskostinteam/skill-orchestrator',
     suggestedPrompts: [
+      'Открой панель настроек Skill Orchestrator (Web UI)',
       'Проверь статус и список доступных моделей оркестратора',
       'Переключи режим оркестратора на smart_autopilot',
       'Пересобери индекс всех установленных скиллов и плагинов',
     ],
+  };
+
+  const mcpConfigJson = {
+    mcpServers: {
+      'skill-orchestrator': {
+        command: 'node',
+        args: [absMcp, '--host', 'antigravity', '--auto-ui'],
+      },
+    },
   };
 
   const hooksJson = {
@@ -210,13 +259,31 @@ export function installAntigravityPlugin(options: {
    - При нехватке внешней интеграции → проверь \`search_marketplace\` и \`find-skills\`, предложи пользователю установку (не устанавливай сторонние пакеты без подтверждения).
 `;
 
+  const uiSkillMd = `---
+name: orchestrator-ui
+description: Open and manage the local Skill Orchestrator Web Settings Panel (http://127.0.0.1:4789) for API keys, model discovery, modes, and IDE integrations.
+---
+
+# Skill Orchestrator Web UI
+
+When the user asks to open, launch, or configure the Skill Orchestrator Web UI:
+1. Call the \`open_web_ui\` MCP tool from the \`skill-orchestrator\` server (with \`openBrowser: true\`).
+2. Reply concisely with the live clickable link \`http://127.0.0.1:4789\`.
+`;
+
   const readmeMd = `# Skill Orchestrator (Antigravity Plugin)
 
 Автоматический гибридный оркестратор скиллов, плагинов и технического рерайта промптов.
 
-## Управление
+## Панель настроек (Web UI)
+
+- **[Открыть панель настроек Web UI — http://127.0.0.1:4789](http://127.0.0.1:4789)** *(фоновый сервер запускается автоматически при включённом плагине)*
+- Или нажмите подсказку выше **«Открой панель настроек Skill Orchestrator (Web UI)»** — вкладка браузера откроется автоматически.
+
+## Управление через CLI
+- Запуск / открытие Web UI: \`skill-orchestrator ui --open\`
 - Переключение режима: \`skill-orchestrator mode <full_autopilot|smart_autopilot|confirm_always>\`
-- Настройка API-ключа и автопоиск моделей: \`skill-orchestrator init\`
+- Настройка в терминале: \`skill-orchestrator init\`
 - Импорт провайдеров формата OpenCode: \`skill-orchestrator import-opencode <path-to-config.json>\`
 - Проверка на тестовом запросе: \`skill-orchestrator test-prompt "ваш запрос"\`
 `;
@@ -230,7 +297,9 @@ export function installAntigravityPlugin(options: {
 
   write('plugin.json', `${JSON.stringify(pluginJson, null, 2)}\n`);
   write('hooks.json', `${JSON.stringify(hooksJson, null, 2)}\n`);
+  write('mcp_config.json', `${JSON.stringify(mcpConfigJson, null, 2)}\n`);
   write(join('rules', 'AGENTS.md'), agentsMd);
+  write(join('skills', 'orchestrator-ui', 'SKILL.md'), uiSkillMd);
   write('README.md', readmeMd);
 
   if (hasLogo) {

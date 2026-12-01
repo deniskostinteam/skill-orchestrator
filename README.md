@@ -87,12 +87,12 @@ npm link
 
 ### Шаг 2. Настройка через локальную Web-панель (рекомендуется)
 
-Запустите локальный пульт управления:
+Запустите локальный пульт управления (или установите плагин Antigravity — после этого Web UI запускается в фоне автоматически и открывается в 1 клик прямо со страницы **Plugins → Skill Orchestrator**):
 
 ```bash
-node dist/cli.js ui
-# или после npm link:
-skill-orchestrator ui --port 4789
+node dist/cli.js ui --open
+# или в фоне:
+skill-orchestrator ui --daemon --open
 ```
 
 Откройте в браузере **`http://127.0.0.1:4789`**.
@@ -124,7 +124,7 @@ skill-orchestrator ui --port 4789
 
 | Программа | Механизм интеграции | Команда установки | Что создаётся / обновляется |
 | :--- | :--- | :--- | :--- |
-| **Antigravity (App / CLI / IDE)** | Нативный плагин + `SessionStart` / `PreInvocation` / `Stop` хуки + логотип | `node dist/cli.js install --host antigravity` | `~/.gemini/config/plugins/skill-orchestrator/` (`plugin.json`, `hooks.json`, `rules/AGENTS.md`, `assets/logo.png`) |
+| **Antigravity (App / CLI / IDE)** | Нативный плагин + `SessionStart` / `PreInvocation` / `Stop` хуки + автозапуск Web UI (`mcp_config.json`) + логотип | `node dist/cli.js install --host antigravity` | `~/.gemini/config/plugins/skill-orchestrator/` (`plugin.json`, `hooks.json`, `mcp_config.json`, `rules/AGENTS.md`, `skills/orchestrator-ui/SKILL.md`, `assets/logo.png`) |
 | **Claude Code** | Нативные хуки `UserPromptSubmit` / `PostToolUse` / `Stop` | `node dist/cli.js install --host claude-code` | `~/.claude/settings.json` |
 | **Cursor** | Нативный хук `beforeSubmitPrompt` | `node dist/cli.js install --host cursor` | `~/.cursor/hooks.json` |
 | **OpenCode** | Локальный MCP-сервер + глобальное правило | `node dist/cli.js install --host opencode` | `~/.config/opencode/opencode.json`, `~/.config/opencode/AGENTS.md` |

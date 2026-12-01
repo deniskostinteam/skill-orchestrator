@@ -26,6 +26,7 @@ import { formatSystemInstruction, formatUserCardMarkdown, orchestratePrompt } fr
 import { buildSkillIndex, loadOrBuildSkillIndex } from './indexer/scanner.js';
 import { startMcpStdioServer } from './mcp/server.js';
 import { discoverModels, discoverModelsFromProvider } from './providers/discovery.js';
+import { ensureUiDaemonRunning, openBrowserUrl, stopExistingUiDaemonIfAny } from './ui/launcher.js';
 import { startUiServer } from './ui/server.js';
 import { writeErr, writeOut } from './utils/io.js';
 
@@ -55,7 +56,7 @@ function printHelp(): void {
 
 Usage:
   skill-orchestrator init | config                  Interactive setup wizard (API key, live model discovery, mode, host install)
-  skill-orchestrator ui [--port 4789]               Start local Web Settings Panel (http://127.0.0.1:4789)
+  skill-orchestrator ui [--port 4789] [--open] [--daemon]  Start local Web Settings Panel (http://127.0.0.1:4789)
   skill-orchestrator status                         Show active mode, provider, model, and index counts
   skill-orchestrator mode <mode>                    Switch mode: full_autopilot | smart_autopilot | confirm_always
   skill-orchestrator models [options]               Discover available models for a provider or API key
@@ -201,7 +202,7 @@ function installSingleHost(host: SupportedHost): void {
   const mcpPath = getDistPath('mcp.js');
 
   if (host === 'antigravity') {
-    const res = installAntigravityPlugin({ hookScriptPath: hookPath });
+    const res = installAntigravityPlugin({ hookScriptPath: hookPath, mcpScriptPath: mcpPath });
     writeOut(`Installed Antigravity plugin at ${res.pluginDir} (${res.files.length} files).`);
     return;
   }
@@ -221,35 +222,48 @@ function installSingleHost(host: SupportedHost): void {
 
 async function cmdInstall(args: readonly string[]): Promise<void> {
   const hostArg = getFlag(args, '--host') || 'antigravity';
+  let installedAntigravity = false;
   if (hostArg === 'all') {
     const detected = detectInstalledHosts().filter((h) => h.detected);
     if (detected.length === 0) {
       writeOut('No supported hosts detected; installing Antigravity plugin by default.');
       installSingleHost('antigravity');
+      installedAntigravity = true;
+    } else {
+      for (const h of detected) {
+        installSingleHost(h.host);
+        if (h.host === 'antigravity') installedAntigravity = true;
+      }
+    }
+  } else {
+    const allowed: readonly SupportedHost[] = [
+      'antigravity',
+      'claude-code',
+      'cursor',
+      'opencode',
+      'vscode',
+      'cline',
+      'roo',
+      'codex',
+    ];
+    if (!allowed.includes(hostArg as SupportedHost)) {
+      writeErr(`Unknown host "${hostArg}". Supported: ${allowed.join(', ')}, all`);
+      process.exitCode = 1;
       return;
     }
-    for (const h of detected) {
-      installSingleHost(h.host);
-    }
-    return;
+    installSingleHost(hostArg as SupportedHost);
+    installedAntigravity = hostArg === 'antigravity';
   }
 
-  const allowed: readonly SupportedHost[] = [
-    'antigravity',
-    'claude-code',
-    'cursor',
-    'opencode',
-    'vscode',
-    'cline',
-    'roo',
-    'codex',
-  ];
-  if (!allowed.includes(hostArg as SupportedHost)) {
-    writeErr(`Unknown host "${hostArg}". Supported: ${allowed.join(', ')}, all`);
-    process.exitCode = 1;
-    return;
+  if (installedAntigravity && process.env.SKILL_ORCHESTRATOR_NO_DAEMON !== '1') {
+    const ui = await ensureUiDaemonRunning({
+      cliScriptPath: fileURLToPath(import.meta.url),
+      restartIfStale: true,
+    });
+    if (ui.running) {
+      writeOut(`Background Web UI ready at: ${ui.url}`);
+    }
   }
-  installSingleHost(hostArg as SupportedHost);
 }
 
 async function cmdInitInteractive(): Promise<void> {
@@ -365,11 +379,36 @@ async function main(): Promise<void> {
         const portFlag = getFlag(rest, '--port');
         const hostFlag = getFlag(rest, '--host') || '127.0.0.1';
         const port = portFlag ? Number(portFlag) : 4789;
+        const resolvedPort = Number.isFinite(port) ? port : 4789;
+        const shouldOpen = rest.includes('--open');
+        const isDaemon = rest.includes('--daemon');
+        const isForegroundSpawn = rest.includes('--foreground');
+
+        if (isDaemon) {
+          const res = await ensureUiDaemonRunning({
+            port: resolvedPort,
+            cliScriptPath: fileURLToPath(import.meta.url),
+            restartIfStale: true,
+          });
+          if (shouldOpen) {
+            openBrowserUrl(res.url);
+          }
+          writeOut(`Skill Orchestrator Web UI daemon running at: ${res.url}`);
+          break;
+        }
+
+        if (!isForegroundSpawn && hostFlag === '127.0.0.1') {
+          await stopExistingUiDaemonIfAny(resolvedPort);
+        }
+
         const running = await startUiServer({
-          port: Number.isFinite(port) ? port : 4789,
+          port: resolvedPort,
           host: hostFlag,
           distDir: __dirname,
         });
+        if (shouldOpen) {
+          openBrowserUrl(running.url);
+        }
         writeOut(`Skill Orchestrator Web Settings Panel is running at:`);
         writeOut(`  ${running.url}`);
         writeOut(`Press Ctrl+C to stop.`);

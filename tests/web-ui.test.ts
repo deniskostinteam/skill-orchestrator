@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { loadConfig } from '../src/config/store.js';
+import { openBrowserUrl, probeUiHealth } from '../src/ui/launcher.js';
 import { startUiServer } from '../src/ui/server.js';
 
 test('Local Web Settings UI enforces CSRF, masks stored API keys, discovers models, and imports OpenCode JSON', async () => {
@@ -37,6 +38,13 @@ test('Local Web Settings UI enforces CSRF, masks stored API keys, discovers mode
     const logoRes = await fetch(`${ui.url}/assets/logo.png`);
     assert.equal(logoRes.status, 200);
     assert.equal(logoRes.headers.get('content-type'), 'image/png');
+
+    const health = await probeUiHealth(ui.port);
+    assert.equal(health?.ok, true);
+    assert.equal(health?.service, 'skill-orchestrator-ui');
+    assert.equal(health?.port, ui.port);
+
+    assert.throws(() => openBrowserUrl('https://evil.example.com'), /non-localhost/i);
 
     const unauth = await fetch(`${ui.url}/api/settings`, {
       method: 'POST',

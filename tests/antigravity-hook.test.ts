@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { handleAntigravityHook, installAntigravityPlugin } from '../src/adapters/antigravity.js';
+import { handleAntigravityHook, installAntigravityPlugin, isOpenWebUiPrompt } from '../src/adapters/antigravity.js';
 import { DEFAULT_CONFIG } from '../src/config/store.js';
 import type { OrchestratorConfig, SkillIndex } from '../src/config/types.js';
 
@@ -130,11 +130,42 @@ test('Antigravity PreInvocation handles all 3 modes, reactive transcript errors 
     );
     assert.deepEqual(stop2, {});
 
+    assert.equal(isOpenWebUiPrompt('Открой панель настроек Skill Orchestrator (Web UI)'), true);
+    assert.equal(isOpenWebUiPrompt('/orchestrator-ui'), true);
+    assert.equal(isOpenWebUiPrompt('сделай красивый лендинг для кофейни'), false);
+
+    let launchCalls = 0;
+    const uiFastResp = (await handleAntigravityHook(
+      {
+        conversationId: convId,
+        hookEventName: 'PreInvocation',
+        invocationNum: 1,
+        lastUserInput: 'Открой панель настроек Skill Orchestrator (Web UI)',
+      },
+      {
+        config: DEFAULT_CONFIG,
+        index: MOCK_INDEX,
+        disableLlm: true,
+        launchUiImpl: async () => {
+          launchCalls += 1;
+          return { url: 'http://127.0.0.1:4789', opened: true };
+        },
+      },
+    )) as { injectSteps?: { systemMessage?: { systemMessage?: string; metadata?: { user_markdown?: string } } }[] };
+    assert.equal(launchCalls, 1);
+    assert.ok(uiFastResp.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('http://127.0.0.1:4789'));
+    assert.ok(uiFastResp.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown?.includes('http://127.0.0.1:4789'));
+
     const installed = installAntigravityPlugin({ hookScriptPath: join(dir, 'hook.js'), homeDir: dir });
-    assert.equal(installed.files.length, 4);
+    assert.equal(installed.files.length, 6);
     assert.ok(existsSync(join(installed.pluginDir, 'plugin.json')));
     assert.ok(existsSync(join(installed.pluginDir, 'hooks.json')));
+    assert.ok(existsSync(join(installed.pluginDir, 'mcp_config.json')));
     assert.ok(existsSync(join(installed.pluginDir, 'rules', 'AGENTS.md')));
+    assert.ok(existsSync(join(installed.pluginDir, 'skills', 'orchestrator-ui', 'SKILL.md')));
+    assert.ok(existsSync(join(installed.pluginDir, 'README.md')));
+    assert.ok(readFileSync(join(installed.pluginDir, 'README.md'), 'utf8').includes('http://127.0.0.1:4789'));
+    assert.ok(readFileSync(join(installed.pluginDir, 'mcp_config.json'), 'utf8').includes('--auto-ui'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

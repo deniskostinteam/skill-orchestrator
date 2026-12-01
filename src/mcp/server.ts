@@ -4,6 +4,7 @@ import { matchCandidates } from '../core/matcher.js';
 import { analyzeOutputReactively, formatReactiveInjection, recordSuggested } from '../core/reactive.js';
 import { formatSystemInstruction, orchestratePrompt } from '../core/rewriter.js';
 import { loadOrBuildSkillIndex } from '../indexer/scanner.js';
+import { DEFAULT_UI_PORT, ensureUiDaemonRunning, openBrowserUrl } from '../ui/launcher.js';
 import { writeOut } from '../utils/io.js';
 
 interface JsonRpcRequest {
@@ -13,7 +14,53 @@ interface JsonRpcRequest {
   readonly params?: Record<string, unknown>;
 }
 
-const TOOLS = [
+export interface McpRequestOptions {
+  readonly host?: string;
+}
+
+const OPEN_WEB_UI_TOOL = {
+  name: 'open_web_ui',
+  description:
+    'Starts (if not already running) the local Skill Orchestrator Web Settings Panel on http://127.0.0.1:4789 and opens it in the default browser.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      openBrowser: {
+        type: 'boolean',
+        description: 'Open the URL in the OS default browser (default: true).',
+      },
+      port: {
+        type: 'number',
+        description: 'Local port (default: 4789).',
+      },
+    },
+  },
+};
+
+const SEARCH_ALL_SKILLS_TOOL = {
+  name: 'search_all_skills',
+  description:
+    'Searches the full local index of all installed skills, plugins, and subagents (including those hidden by context budget limits) using RU/EN synonyms and BM25.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'Search query in Russian or English.' },
+      limit: { type: 'number', description: 'Maximum results to return (default 8).' },
+    },
+    required: ['query'],
+  },
+};
+
+const ORCHESTRATOR_STATUS_TOOL = {
+  name: 'orchestrator_status',
+  description: 'Returns active mode, configured LLM provider/model, Web UI URL, and indexed skill/plugin counts.',
+  inputSchema: {
+    type: 'object',
+    properties: {},
+  },
+};
+
+const ALL_TOOLS = [
   {
     name: 'orchestrate_prompt',
     description:
@@ -46,30 +93,17 @@ const TOOLS = [
       required: ['toolOutput'],
     },
   },
-  {
-    name: 'search_all_skills',
-    description:
-      'Searches the full local index of all installed skills, plugins, and subagents (including those hidden by context budget limits) using RU/EN synonyms and BM25.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Search query in Russian or English.' },
-        limit: { type: 'number', description: 'Maximum results to return (default 8).' },
-      },
-      required: ['query'],
-    },
-  },
-  {
-    name: 'orchestrator_status',
-    description: 'Returns active mode, configured LLM provider/model, and indexed skill/plugin counts.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-    },
-  },
+  OPEN_WEB_UI_TOOL,
+  SEARCH_ALL_SKILLS_TOOL,
+  ORCHESTRATOR_STATUS_TOOL,
 ];
 
-export async function handleMcpRequest(req: JsonRpcRequest): Promise<Record<string, unknown> | null> {
+const ANTIGRAVITY_TOOLS = [OPEN_WEB_UI_TOOL, SEARCH_ALL_SKILLS_TOOL, ORCHESTRATOR_STATUS_TOOL];
+
+export async function handleMcpRequest(
+  req: JsonRpcRequest,
+  options?: McpRequestOptions,
+): Promise<Record<string, unknown> | null> {
   const id = req.id;
   const method = req.method || '';
 
@@ -94,7 +128,8 @@ export async function handleMcpRequest(req: JsonRpcRequest): Promise<Record<stri
   }
 
   if (method === 'tools/list') {
-    return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+    const tools = options?.host === 'antigravity' ? ANTIGRAVITY_TOOLS : ALL_TOOLS;
+    return { jsonrpc: '2.0', id, result: { tools } };
   }
 
   if (method === 'tools/call') {
@@ -141,6 +176,18 @@ export async function handleMcpRequest(req: JsonRpcRequest): Promise<Record<stri
         return okTool(id, text, reactive);
       }
 
+      if (toolName === 'open_web_ui') {
+        const port =
+          typeof args.port === 'number' && Number.isInteger(args.port) && args.port > 0
+            ? args.port
+            : DEFAULT_UI_PORT;
+        const shouldOpen = args.openBrowser !== false;
+        const status = await ensureUiDaemonRunning({ port });
+        const opened = shouldOpen ? openBrowserUrl(status.url) : false;
+        const text = `Skill Orchestrator Web UI is active at ${status.url}${opened ? ' (opened in browser)' : ''}.`;
+        return okTool(id, text, { ...status, openedInBrowser: opened });
+      }
+
       if (toolName === 'search_all_skills') {
         const query = String(args.query ?? '');
         const limit = typeof args.limit === 'number' ? Math.max(1, Math.min(25, args.limit)) : 8;
@@ -161,6 +208,7 @@ export async function handleMcpRequest(req: JsonRpcRequest): Promise<Record<stri
           providerKind: provider.kind,
           activeModel: config.activeModel,
           stopGate: config.stopGate,
+          webUiUrl: `http://127.0.0.1:${DEFAULT_UI_PORT}`,
           indexedSkills: index.skills.length,
           indexedPlugins: index.plugins.length,
           indexedSubagents: index.subagents.length,
@@ -204,6 +252,14 @@ function okTool(id: string | number | null | undefined, text: string, structured
 }
 
 export function startMcpStdioServer(): void {
+  const hostIdx = process.argv.indexOf('--host');
+  const host = hostIdx !== -1 ? process.argv[hostIdx + 1] : undefined;
+  const autoUi = process.argv.includes('--auto-ui') || process.env.SKILL_ORCHESTRATOR_AUTO_UI === '1';
+
+  if (autoUi) {
+    void ensureUiDaemonRunning().catch(() => {});
+  }
+
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     const trimmed = line.trim();
@@ -211,7 +267,7 @@ export function startMcpStdioServer(): void {
     void (async () => {
       try {
         const req = JSON.parse(trimmed) as JsonRpcRequest;
-        const resp = await handleMcpRequest(req);
+        const resp = await handleMcpRequest(req, { host });
         if (resp) {
           writeOut(JSON.stringify(resp));
         }

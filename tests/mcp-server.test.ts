@@ -17,9 +17,18 @@ test('MCP JSON-RPC 2.0 server responds to initialize, tools/list, and tool calls
   assert.deepEqual(names, [
     'orchestrate_prompt',
     'orchestrate_reaction',
+    'open_web_ui',
     'search_all_skills',
     'orchestrator_status',
   ]);
+
+  const agyList = (await handleMcpRequest({ jsonrpc: '2.0', id: 20, method: 'tools/list' }, { host: 'antigravity' })) as {
+    result?: { tools?: { name: string }[] };
+  };
+  assert.deepEqual(
+    (agyList?.result?.tools ?? []).map((t) => t.name),
+    ['open_web_ui', 'search_all_skills', 'orchestrator_status'],
+  );
 
   const call = (await handleMcpRequest({
     jsonrpc: '2.0',
