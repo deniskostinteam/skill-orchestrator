@@ -6,310 +6,762 @@ export function renderDashboardHtml(csrfToken: string): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="orch-token" content="${safeToken}" />
-  <title>Skill Orchestrator — Пульт управления</title>
+  <title>Skill Orchestrator — Control Surface</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #111318;
-      --surface: #181b22;
-      --surface-alt: #1f242e;
-      --border: #272c37;
-      --text: #f2efe9;
-      --muted: #9ca3b0;
-      --gold: #e2a84b;
-      --gold-soft: rgba(226, 168, 75, 0.14);
-      --green: #38b27b;
-      --green-soft: rgba(56, 178, 123, 0.14);
-      --red: #e05a5a;
-      --red-soft: rgba(224, 90, 90, 0.14);
-      --radius: 10px;
-      --font-display: Georgia, 'Times New Roman', serif;
-      --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
-      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --canvas: #eceff4;
+      --canvas-deep: #dfe5ee;
+      --glass-bg: rgba(255, 255, 255, 0.68);
+      --glass-strong: rgba(255, 255, 255, 0.84);
+      --glass-well: rgba(235, 239, 246, 0.72);
+      --glass-border: rgba(15, 23, 42, 0.075);
+      --glass-border-strong: rgba(15, 23, 42, 0.14);
+      --glass-rim: rgba(255, 255, 255, 0.96);
+      --ink: #0f141c;
+      --ink-secondary: #525b6b;
+      --ink-muted: #7b8494;
+      --graphite: #14171f;
+      --graphite-hover: #252a36;
+      --status-green: #168a57;
+      --status-green-bg: rgba(22, 138, 87, 0.10);
+      --status-red: #c83e3e;
+      --status-red-bg: rgba(200, 62, 62, 0.09);
+      --radius-panel: 24px;
+      --radius-group: 16px;
+      --radius-control: 12px;
+      --radius-pill: 999px;
+      --shadow-glass:
+        inset 0 1px 0 var(--glass-rim),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.45),
+        0 1px 2px rgba(15, 23, 42, 0.03),
+        0 20px 48px -16px rgba(15, 23, 42, 0.09);
+      --shadow-pill:
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        0 2px 8px rgba(15, 23, 42, 0.07),
+        0 1px 2px rgba(15, 23, 42, 0.04);
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     }
+
     * { box-sizing: border-box; }
+
+    ::selection {
+      background: rgba(20, 23, 31, 0.14);
+      color: var(--ink);
+    }
+
+    html {
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
     body {
       margin: 0;
-      background: var(--bg);
-      color: var(--text);
+      min-height: 100vh;
+      color: var(--ink);
       font-family: var(--font-sans);
       font-size: 14px;
       line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
+      letter-spacing: -0.011em;
+      background-color: var(--canvas);
+      background-image:
+        radial-gradient(ellipse 70% 55% at 12% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0) 68%),
+        radial-gradient(ellipse 60% 50% at 88% 8%, rgba(210, 220, 234, 0.72) 0%, rgba(210, 220, 234, 0) 65%),
+        radial-gradient(ellipse 55% 45% at 50% 100%, rgba(223, 230, 240, 0.85) 0%, rgba(223, 230, 240, 0) 70%),
+        linear-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+      background-attachment: fixed;
     }
+
+    /* Custom macOS-style translucent scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(15, 23, 42, 0.16);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(15, 23, 42, 0.28);
+      border: 2px solid transparent;
+      background-clip: padding-box;
+    }
+
     .shell {
-      max-width: 1120px;
+      max-width: 1180px;
       margin: 0 auto;
-      padding: 28px 24px 64px;
+      padding: 26px 24px 72px;
     }
+
+    /* Header */
     header.topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 20px;
-      padding-bottom: 22px;
-      border-bottom: 1px solid var(--border);
+      gap: 16px;
+      padding: 14px 20px;
+      margin-bottom: 18px;
+      border-radius: var(--radius-panel);
+      background: var(--glass-bg);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-glass);
       flex-wrap: wrap;
     }
+
     .brand {
       display: flex;
       align-items: center;
-      gap: 16px;
+      gap: 14px;
+      min-width: 0;
     }
+
     .brand-logo {
-      width: 56px;
-      height: 56px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
       object-fit: cover;
-      background: #0d0f14;
+      outline: 1px solid rgba(15, 23, 42, 0.12);
+      outline-offset: -1px;
+      box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.18);
       flex-shrink: 0;
     }
+
     .brand h1 {
       margin: 0;
-      font-family: var(--font-display);
-      font-size: 26px;
+      font-size: 20px;
       font-weight: 600;
-      letter-spacing: -0.01em;
-      color: var(--text);
+      letter-spacing: -0.028em;
+      color: var(--ink);
+      text-wrap: balance;
     }
+
     .brand p {
       margin: 2px 0 0;
-      color: var(--muted);
+      color: var(--ink-secondary);
       font-size: 13px;
     }
-    .live-pill {
-      display: inline-flex;
+
+    .topbar-right {
+      display: flex;
       align-items: center;
       gap: 10px;
-      padding: 8px 14px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      font-size: 13px;
+      flex-wrap: wrap;
     }
-    .dot {
-      width: 8px;
-      height: 8px;
+
+    .status-capsule {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 13px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-pill);
+      font-size: 12px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: var(--green);
+      background: var(--status-green);
+      box-shadow: 0 0 0 3px rgba(22, 138, 87, 0.16);
       flex-shrink: 0;
     }
-    .mono { font-family: var(--font-mono); font-size: 12.5px; }
-    nav.tabs {
-      display: flex;
+
+    .sec-capsule {
+      display: inline-flex;
+      align-items: center;
       gap: 6px;
-      margin: 22px 0;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 0;
-      overflow-x: auto;
+      padding: 7px 11px;
+      border-radius: var(--radius-pill);
+      background: rgba(15, 23, 42, 0.045);
+      border: 1px solid rgba(15, 23, 42, 0.06);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
     }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
+    /* Segmented Liquid Glass Navigation */
+    .nav-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 22px;
+      flex-wrap: wrap;
+    }
+
+    nav.tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.56);
+      backdrop-filter: blur(24px) saturate(170%);
+      -webkit-backdrop-filter: blur(24px) saturate(170%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+      overflow-x: auto;
+      max-width: 100%;
+    }
+
     .tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 38px;
+      padding: 8px 16px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-pill);
       background: transparent;
-      border: none;
-      border-bottom: 2px solid transparent;
-      color: var(--muted);
-      padding: 10px 16px;
-      font-size: 14px;
+      color: var(--ink-secondary);
+      font-family: inherit;
+      font-size: 13.5px;
       font-weight: 500;
       cursor: pointer;
       white-space: nowrap;
-      transition: color 0.15s ease, border-color 0.15s ease;
+      transition-property: background-color, color, box-shadow, border-color, transform;
+      transition-duration: 180ms;
+      transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
     }
-    .tab-btn:hover { color: var(--text); }
+
+    .tab-btn:hover { color: var(--ink); }
+    .tab-btn:active { transform: scale(0.98); }
+
     .tab-btn.active {
-      color: var(--gold);
-      border-bottom-color: var(--gold);
+      background: #ffffff;
+      color: var(--ink);
+      font-weight: 600;
+      border-color: rgba(15, 23, 42, 0.06);
+      box-shadow: var(--shadow-pill);
     }
+
+    .config-path-note {
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Panels */
     .panel { display: none; }
-    .panel.active { display: block; }
+    .panel.active {
+      display: block;
+      animation: panelIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    @keyframes panelIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
       gap: 20px;
+      align-items: start;
     }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
+
+    @media (max-width: 860px) {
+      .grid-2 { grid-template-columns: 1fr; }
     }
-    .card + .card { margin-top: 20px; }
-    .grid-2 .card + .card { margin-top: 0; }
-    .card h2 {
-      margin: 0 0 6px;
-      font-size: 16px;
+
+    .stack { display: flex; flex-direction: column; gap: 20px; }
+
+    .glass-panel {
+      background: var(--glass-bg);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-panel);
+      padding: 24px;
+      box-shadow: var(--shadow-glass);
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .glass-panel h2 {
+      margin: 0 0 4px;
+      font-size: 16.5px;
       font-weight: 600;
-      color: var(--text);
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      text-wrap: balance;
     }
-    .card .sub {
-      margin: 0 0 16px;
-      color: var(--muted);
+
+    .glass-panel .sub {
+      margin: 0;
+      color: var(--ink-secondary);
       font-size: 13px;
+      text-wrap: pretty;
     }
-    .field { margin-bottom: 14px; }
+
+    /* Form Controls */
+    .field { margin-bottom: 15px; }
+
     .field label {
       display: block;
       margin-bottom: 6px;
-      color: var(--muted);
+      color: var(--ink-secondary);
       font-size: 12.5px;
       font-weight: 500;
     }
-    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    select,
+    textarea {
       width: 100%;
-      padding: 9px 12px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
+      padding: 10px 13px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--glass-border);
+      background: var(--glass-well);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+      color: var(--ink);
       font-family: inherit;
       font-size: 13.5px;
       outline: none;
-      transition: border-color 0.15s ease;
+      transition-property: background-color, border-color, box-shadow;
+      transition-duration: 160ms;
+      transition-timing-function: ease-out;
     }
-    textarea { font-family: var(--font-mono); font-size: 12px; resize: vertical; }
-    input:focus, select:focus, textarea:focus { border-color: var(--gold); }
+
+    input::placeholder, textarea::placeholder { color: var(--ink-muted); }
+
+    select {
+      appearance: none;
+      -webkit-appearance: none;
+      padding-right: 36px;
+      cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23525b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      background-size: 15px 15px;
+    }
+
+    textarea {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      background: rgba(255, 255, 255, 0.96);
+      border-color: rgba(15, 23, 42, 0.28);
+      box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    .password-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .password-wrap input { padding-right: 42px; }
+
+    .eye-btn {
+      position: absolute;
+      right: 6px;
+      width: 32px;
+      height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      transition-property: background-color, color;
+      transition-duration: 140ms;
+    }
+    .eye-btn:hover { background: rgba(15, 23, 42, 0.06); color: var(--ink); }
+
     .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .row > .grow { flex: 1; min-width: 160px; }
+    .row > .grow { flex: 1; min-width: 170px; }
+
+    /* Buttons */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      padding: 9px 15px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--surface-alt);
-      color: var(--text);
+      gap: 7px;
+      min-height: 40px;
+      padding: 9px 16px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--glass-border-strong);
+      background: rgba(255, 255, 255, 0.78);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(15, 23, 42, 0.04);
+      color: var(--ink);
+      font-family: inherit;
       font-size: 13px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      transition-property: background-color, border-color, box-shadow, transform, color;
+      transition-duration: 150ms;
+      transition-timing-function: ease-out;
     }
-    .btn:hover { border-color: #3d4556; background: #262c38; }
+
+    .btn:hover {
+      background: #ffffff;
+      border-color: rgba(15, 23, 42, 0.22);
+      box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px -4px rgba(15, 23, 42, 0.12);
+    }
+
+    .btn:active { transform: scale(0.985); }
+    .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.16); }
+
+    .btn-sm {
+      min-height: 34px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      border-radius: 10px;
+    }
+
     .btn-primary {
-      background: var(--gold);
-      border-color: var(--gold);
-      color: #14120d;
-      font-weight: 600;
+      background: var(--graphite);
+      border-color: var(--graphite);
+      color: #ffffff;
+      font-weight: 500;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 20px -6px rgba(15, 23, 42, 0.34);
     }
-    .btn-primary:hover { background: #ebb760; border-color: #ebb760; }
-    .btn-danger { color: var(--red); border-color: rgba(224, 90, 90, 0.35); background: transparent; }
-    .btn-danger:hover { background: var(--red-soft); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary:hover {
+      background: var(--graphite-hover);
+      border-color: var(--graphite-hover);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 24px -6px rgba(15, 23, 42, 0.42);
+    }
+
+    .btn-danger {
+      color: var(--status-red);
+      border-color: rgba(200, 62, 62, 0.22);
+      background: rgba(255, 255, 255, 0.6);
+    }
+
+    .btn-danger:hover {
+      background: var(--status-red-bg);
+      border-color: rgba(200, 62, 62, 0.35);
+    }
+
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Architectural Hairline Lists (no nested boxes) */
+    .data-list {
+      border-top: 1px solid rgba(15, 23, 42, 0.065);
+    }
+
+    .data-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 4px;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.065);
+      flex-wrap: wrap;
+    }
+
+    .data-row:last-child { border-bottom: none; padding-bottom: 2px; }
+
+    #providersList .data-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .data-row-main { min-width: 0; flex: 1; }
+    .data-row-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      flex-wrap: wrap;
+    }
+    .data-row-meta {
+      margin-top: 2px;
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      word-break: break-word;
+    }
+
     .badge {
       display: inline-flex;
       align-items: center;
-      padding: 2px 8px;
-      border-radius: 999px;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
       font-size: 11.5px;
       font-weight: 500;
-      border: 1px solid var(--border);
-      color: var(--muted);
+      background: rgba(15, 23, 42, 0.055);
+      color: var(--ink-secondary);
+      white-space: nowrap;
     }
-    .badge-active { background: var(--green-soft); color: var(--green); border-color: rgba(56, 178, 123, 0.35); }
-    .badge-gold { background: var(--gold-soft); color: var(--gold); border-color: rgba(226, 168, 75, 0.35); }
-    .list-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 12px 14px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--bg);
-      margin-bottom: 10px;
-      flex-wrap: wrap;
+
+    .badge-active {
+      background: var(--status-green-bg);
+      color: var(--status-green);
+      font-weight: 600;
     }
-    .list-item strong { display: block; font-size: 14px; }
-    .list-item small { color: var(--muted); font-size: 12px; }
+
+    /* Mode Selector */
     .mode-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 14px;
-      margin-bottom: 18px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
     }
+
+    @media (max-width: 760px) {
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+
     .mode-card {
-      padding: 16px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--bg);
+      position: relative;
+      padding: 18px;
+      border-radius: var(--radius-group);
+      border: 1px solid var(--glass-border);
+      background: rgba(255, 255, 255, 0.45);
       cursor: pointer;
-      transition: border-color 0.15s ease, background 0.15s ease;
+      transition-property: background-color, border-color, box-shadow, transform;
+      transition-duration: 160ms;
+      transition-timing-function: ease-out;
     }
-    .mode-card:hover { border-color: #464f63; }
+
+    .mode-card:hover {
+      background: rgba(255, 255, 255, 0.78);
+      border-color: rgba(15, 23, 42, 0.14);
+    }
+
+    .mode-card:active { transform: scale(0.99); }
+
     .mode-card.selected {
-      border-color: var(--gold);
-      background: var(--gold-soft);
+      background: #ffffff;
+      border-color: var(--graphite);
+      box-shadow:
+        inset 0 0 0 1px var(--graphite),
+        0 12px 28px -12px rgba(15, 23, 42, 0.18);
     }
-    .mode-card h3 { margin: 0 0 6px; font-size: 15px; }
-    .mode-card p { margin: 0; color: var(--muted); font-size: 12.5px; }
-    .toggle-row {
+
+    .mode-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .mode-card h3 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .mode-radio {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(15, 23, 42, 0.24);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .mode-card.selected .mode-radio {
+      border-color: var(--graphite);
+      background: var(--graphite);
+    }
+
+    .mode-card.selected .mode-radio::after {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ffffff;
+    }
+
+    .mode-card p {
+      margin: 0;
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    /* iOS / Tesla Toggle Switch */
+    .setting-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 12px 0;
-      border-top: 1px solid var(--border);
+      padding: 15px 2px;
+      border-top: 1px solid rgba(15, 23, 42, 0.065);
       gap: 16px;
     }
-    .toggle-row input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      accent-color: var(--gold);
+
+    .setting-row strong {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .setting-row span {
+      display: block;
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      margin-top: 2px;
+    }
+
+    .ios-switch {
+      position: relative;
+      display: inline-block;
+      width: 46px;
+      height: 26px;
+      flex-shrink: 0;
       cursor: pointer;
     }
-    .toast {
-      position: fixed;
-      right: 22px;
-      bottom: 22px;
-      max-width: 420px;
-      padding: 12px 16px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--surface-alt);
-      color: var(--text);
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-      display: none;
-      z-index: 99;
-      font-size: 13px;
+
+    .ios-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
     }
-    .toast.ok { border-color: var(--green); }
-    .toast.err { border-color: var(--red); }
+
+    .ios-slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.15);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
+      transition-property: background-color;
+      transition-duration: 180ms;
+    }
+
+    .ios-slider::before {
+      content: '';
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 2px 5px rgba(15, 23, 42, 0.22);
+      transition-property: transform;
+      transition-duration: 180ms;
+      transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .ios-switch input:checked + .ios-slider { background: var(--graphite); }
+    .ios-switch input:checked + .ios-slider::before { transform: translateX(20px); }
+    .ios-switch input:focus-visible + .ios-slider { box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.18); }
+
+    /* Playground output & compact metrics bar */
     pre.output {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px;
+      margin: 0;
+      background: var(--glass-well);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+      border-radius: var(--radius-group);
+      padding: 16px;
       overflow-x: auto;
       white-space: pre-wrap;
       font-family: var(--font-mono);
       font-size: 12px;
-      color: var(--text);
-      max-height: 360px;
+      line-height: 1.6;
+      color: var(--ink);
+      max-height: 380px;
     }
-    .security-note {
-      padding: 10px 14px;
-      border-radius: 8px;
-      border: 1px solid rgba(56, 178, 123, 0.3);
-      background: var(--green-soft);
-      color: #c8f1dc;
-      font-size: 12.5px;
+
+    .metrics-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 18px;
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid var(--glass-border);
       margin-bottom: 16px;
-    }
-    .stats-row {
-      display: flex;
-      gap: 12px;
       flex-wrap: wrap;
-      margin-bottom: 16px;
     }
-    .stat-box {
-      padding: 10px 14px;
-      border-radius: 8px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      min-width: 130px;
+
+    .metric-item {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
     }
-    .stat-box .num { font-size: 20px; font-weight: 600; color: var(--gold); }
-    .stat-box .lbl { font-size: 12px; color: var(--muted); }
+
+    .metric-val { font-size: 15px; font-weight: 700; color: var(--ink); }
+    .metric-lbl { font-size: 12px; color: var(--ink-secondary); }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      max-width: 420px;
+      padding: 12px 18px;
+      border-radius: var(--radius-control);
+      background: rgba(20, 23, 31, 0.92);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 16px 40px -10px rgba(15, 23, 42, 0.35);
+      display: none;
+      z-index: 100;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .toast.err {
+      background: rgba(185, 48, 48, 0.94);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -319,31 +771,55 @@ export function renderDashboardHtml(csrfToken: string): string {
         <img class="brand-logo" src="/assets/logo.png" alt="Skill Orchestrator" onerror="this.style.display='none'" />
         <div>
           <h1>Skill Orchestrator</h1>
-          <p>Локальный пульт дирижёра: API-ключи, автопоиск моделей, режимы и скиллы</p>
+          <p>Управление API-ключами, моделями, режимами и локальными скиллами</p>
         </div>
       </div>
-      <div class="live-pill">
-        <span class="dot"></span>
-        <span id="headerStatus" class="mono">Загрузка конфигурации...</span>
+      <div class="topbar-right">
+        <div class="status-capsule">
+          <span class="status-dot"></span>
+          <span id="headerStatus" class="mono">Загрузка...</span>
+        </div>
+        <div class="sec-capsule" title="Локальный сервер только на 127.0.0.1, CSRF-токен и права 0600">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span class="mono">127.0.0.1 · 0600</span>
+        </div>
       </div>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab-btn active" data-tab="providers">API-ключи и модели</button>
-      <button class="tab-btn" data-tab="modes">Режимы работы</button>
-      <button class="tab-btn" data-tab="hosts">Подключение к IDE</button>
-      <button class="tab-btn" data-tab="playground">Тест рерайта и скиллы</button>
-    </nav>
-
-    <section id="tab-providers" class="panel active">
-      <div class="security-note">
-        Локальный сервер работает только на <span class="mono">127.0.0.1</span> с CSRF-защитой. Ключи сохраняются вне git в <span class="mono" id="configPathBadge">~/.config/skill-orchestrator/config.json</span> (права <span class="mono">0600</span>) и никогда не отправляются обратно в браузер в открытом виде.
+    <div class="nav-wrap">
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="providers" role="tab">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>
+          API-ключи и модели
+        </button>
+        <button class="tab-btn" data-tab="modes" role="tab">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+          Режимы работы
+        </button>
+        <button class="tab-btn" data-tab="hosts" role="tab">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          Подключение к IDE
+        </button>
+        <button class="tab-btn" data-tab="playground" role="tab">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          Тест рерайта и скиллы
+        </button>
+      </nav>
+      <div class="config-path-note">
+        <span class="mono" id="configPathBadge">~/.config/skill-orchestrator/config.json</span>
       </div>
+    </div>
 
+    <!-- TAB 1: PROVIDERS -->
+    <section id="tab-providers" class="panel active">
       <div class="grid-2">
-        <div class="card">
-          <h2>Подключить API-ключ или шлюз</h2>
-          <p class="sub">Вставьте ключ — система сама определит провайдера и загрузит доступные ему модели.</p>
+        <div class="glass-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Подключить API-ключ или шлюз</h2>
+              <p class="sub">Вставьте ключ — оркестратор определит провайдера и подгрузит доступные модели.</p>
+            </div>
+          </div>
 
           <div class="field">
             <label for="provPreset">Тип провайдера</label>
@@ -363,12 +839,12 @@ export function renderDashboardHtml(csrfToken: string): string {
 
           <div class="row">
             <div class="field grow">
-              <label for="provId">Идентификатор провайдера</label>
-              <input id="provId" type="text" placeholder="например: gemini, openrouter, my-gateway" />
+              <label for="provId">Идентификатор</label>
+              <input id="provId" type="text" placeholder="gemini, openrouter, my-gateway" />
             </div>
             <div class="field grow">
-              <label for="provName">Отображаемое имя</label>
-              <input id="provName" type="text" placeholder="например: My Custom Gateway" />
+              <label for="provName">Название</label>
+              <input id="provName" type="text" placeholder="My Custom Gateway" />
             </div>
           </div>
 
@@ -378,17 +854,25 @@ export function renderDashboardHtml(csrfToken: string): string {
           </div>
 
           <div class="field">
-            <label for="provApiKey">API-ключ или переменная окружения (например \${MY_API_KEY})</label>
-            <input id="provApiKey" type="password" placeholder="sk-YOUR_API_KEY_HERE" autocomplete="off" />
+            <label for="provApiKey">API-ключ или переменная окружения (\${MY_API_KEY})</label>
+            <div class="password-wrap">
+              <input id="provApiKey" type="password" placeholder="sk-YOUR_API_KEY_HERE" autocomplete="off" />
+              <button id="btnToggleKey" type="button" class="eye-btn" aria-label="Показать или скрыть ключ" title="Показать / скрыть ключ">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
           </div>
 
-          <div class="row" style="margin-bottom: 14px;">
-            <button id="btnDiscover" class="btn">Проверить ключ и загрузить модели</button>
-            <span id="discoverHint" class="mono" style="color: var(--muted);"></span>
+          <div class="row" style="margin-bottom: 16px;">
+            <button id="btnDiscover" type="button" class="btn">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              Проверить ключ и загрузить модели
+            </button>
+            <span id="discoverHint" class="mono" style="color: var(--ink-secondary);"></span>
           </div>
 
           <div class="field">
-            <label for="modelSelect">Найденные модели (выберите или введите ID вручную ниже)</label>
+            <label for="modelSelect">Найденные модели</label>
             <select id="modelSelect">
               <option value="">Сначала нажмите «Проверить ключ и загрузить модели»</option>
             </select>
@@ -396,24 +880,32 @@ export function renderDashboardHtml(csrfToken: string): string {
 
           <div class="field">
             <label for="modelManual">ID активной модели</label>
-            <input id="modelManual" type="text" placeholder="например: gemini-4-hydrogen-low или claude-sonnet-5" />
+            <input id="modelManual" type="text" placeholder="gemini-4-hydrogen-low или claude-sonnet-5" />
           </div>
 
-          <div class="row">
-            <button id="btnSaveProvider" class="btn btn-primary">Сохранить и активировать</button>
+          <div class="row" style="padding-top: 4px;">
+            <button id="btnSaveProvider" type="button" class="btn btn-primary">Сохранить и активировать</button>
           </div>
         </div>
 
-        <div>
-          <div class="card">
-            <h2>Подключённые провайдеры</h2>
-            <p class="sub">Переключайте активную нейросеть для рерайта запросов в один клик.</p>
-            <div id="providersList"></div>
+        <div class="stack">
+          <div class="glass-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Подключённые провайдеры</h2>
+                <p class="sub">Сырые ключи никогда не возвращаются в браузер — показаны только маски.</p>
+              </div>
+            </div>
+            <div id="providersList" class="data-list"></div>
           </div>
 
-          <div class="card" style="margin-top: 20px;">
-            <h2>Импорт JSON формата OpenCode</h2>
-            <p class="sub">Вставьте блок <span class="mono">provider</span> из конфигурации OpenCode (поддерживаются <span class="mono">baseURL</span>, <span class="mono">apiKey</span> и явный словарь <span class="mono">models</span>).</p>
+          <div class="glass-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Импорт JSON формата OpenCode</h2>
+                <p class="sub">Вставьте блок <span class="mono">provider</span> с полями <span class="mono">baseURL</span>, <span class="mono">apiKey</span> и списком <span class="mono">models</span>.</p>
+              </div>
+            </div>
             <div class="field">
               <textarea id="openCodeJson" rows="7" placeholder='{
   "provider": {
@@ -428,112 +920,149 @@ export function renderDashboardHtml(csrfToken: string): string {
   }
 }'></textarea>
             </div>
-            <div class="row">
-              <button id="btnImportOpenCode" class="btn btn-primary">Импортировать провайдеры</button>
-            </div>
+            <button id="btnImportOpenCode" type="button" class="btn btn-primary">Импортировать провайдеры</button>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- TAB 2: MODES -->
     <section id="tab-modes" class="panel">
-      <div class="card">
-        <h2>Режим поведения оркестратора</h2>
-        <p class="sub">Выберите, как агент должен реагировать после технического переписывания вашего запроса.</p>
+      <div class="glass-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Режим поведения оркестратора</h2>
+            <p class="sub">Настройте степень автономности агента после технического переписывания вашего запроса.</p>
+          </div>
+        </div>
 
         <div class="mode-grid">
-          <div class="mode-card" data-mode="smart_autopilot">
-            <h3>Умный автопилот</h3>
-            <p>Понятные задачи запускает сразу с переписанным ТЗ. Если в запросе не хватает критичных вводных — сначала задаёт 2–3 вопроса.</p>
+          <div class="mode-card" data-mode="smart_autopilot" tabindex="0" role="radio" aria-checked="false">
+            <div class="mode-card-head">
+              <h3>Умный автопилот</h3>
+              <span class="mode-radio"></span>
+            </div>
+            <p>Чёткие задачи запускает сразу с переписанным ТЗ. На размытых запросах сначала задаёт 2–3 уточняющих вопроса.</p>
           </div>
-          <div class="mode-card" data-mode="full_autopilot">
-            <h3>Полный автопилот</h3>
-            <p>Всегда переписывает запрос, подбирает скиллы и сразу приступает к выполнению без дополнительных пауз.</p>
+          <div class="mode-card" data-mode="full_autopilot" tabindex="0" role="radio" aria-checked="false">
+            <div class="mode-card-head">
+              <h3>Полный автопилот</h3>
+              <span class="mode-radio"></span>
+            </div>
+            <p>Всегда переписывает запрос, подбирает скиллы и немедленно переходит к выполнению без пауз.</p>
           </div>
-          <div class="mode-card" data-mode="confirm_always">
-            <h3>Подтверждение промпта</h3>
-            <p>Всегда сначала показывает вам структурированное ТЗ и подобранные скиллы и ждёт подтверждения («да» / «ок»).</p>
+          <div class="mode-card" data-mode="confirm_always" tabindex="0" role="radio" aria-checked="false">
+            <div class="mode-card-head">
+              <h3>Подтверждение промпта</h3>
+              <span class="mode-radio"></span>
+            </div>
+            <p>Всегда показывает структурированное ТЗ и выбранные скиллы и ждёт вашего «да» или «ок».</p>
           </div>
         </div>
 
-        <div class="toggle-row">
+        <div class="setting-row">
           <div>
             <strong>Контроль проверки перед завершением (Stop-гейт)</strong>
-            <div style="color: var(--muted); font-size: 12.5px;">Если в ходе ответа правился исходный код без запуска тестов, один раз напоминает проверить результат.</div>
+            <span>Если в ходе ответа изменялся код без запуска тестов, один раз напоминает прогнать проверку.</span>
           </div>
-          <input id="chkStopGate" type="checkbox" />
-        </div>
-
-        <div class="toggle-row">
-          <div>
-            <strong>Показывать компактную карточку оркестратора в чате</strong>
-            <div style="color: var(--muted); font-size: 12.5px;">В интерфейсе Antigravity выводит плашку с переписанным ТЗ и выбранными скиллами.</div>
-          </div>
-          <input id="chkUserCard" type="checkbox" />
-        </div>
-
-        <div class="toggle-row">
-          <div>
-            <strong>Таймаут ответа нейросети-рерайтера (мс)</strong>
-            <div style="color: var(--muted); font-size: 12.5px;">При превышении оркестратор мгновенно переходит на локальный BM25-фолбэк.</div>
-          </div>
-          <input id="inpTimeout" type="number" min="3000" max="60000" step="1000" style="width: 120px;" />
-        </div>
-
-        <div style="margin-top: 16px;">
-          <button id="btnSaveSettings" class="btn btn-primary">Сохранить настройки</button>
-        </div>
-      </div>
-    </section>
-
-    <section id="tab-hosts" class="panel">
-      <div class="card">
-        <h2>Подключение к ИИ-программам и IDE</h2>
-        <p class="sub">Нативные хуки для Antigravity / Claude Code / Cursor и универсальный локальный MCP-сервер + правило для OpenCode / VS Code / Cline / Roo / Codex.</p>
-        <div id="hostsList"></div>
-      </div>
-    </section>
-
-    <section id="tab-playground" class="panel">
-      <div class="card">
-        <h2>Песочница технического рерайта и подбора скиллов</h2>
-        <p class="sub">Проверьте, как оркестратор перепишет любой ваш запрос и какие скиллы, MCP и субагенты подключит.</p>
-        <div class="field">
-          <label for="testPromptInput">Тестовый запрос (на русском или английском)</label>
-          <textarea id="testPromptInput" rows="3" placeholder="сделай лендинг для кофейни по этому макету и подключи базу пользователей"></textarea>
-        </div>
-        <div class="row" style="margin-bottom: 14px;">
-          <div class="field grow" style="margin-bottom: 0;">
-            <label for="testAttach">Вложение (необязательно, например hero-mockup.png или report.xlsx)</label>
-            <input id="testAttach" type="text" placeholder="hero-mockup.png" />
-          </div>
-          <label style="display:flex; align-items:center; gap:6px; margin-top:20px; color:var(--muted); font-size:13px;">
-            <input id="chkNoLlm" type="checkbox" /> Только быстрый локальный индекс (без LLM)
+          <label class="ios-switch">
+            <input id="chkStopGate" type="checkbox" />
+            <span class="ios-slider"></span>
           </label>
-          <button id="btnRunTest" class="btn btn-primary" style="margin-top: 18px;">Запустить проверку</button>
         </div>
-        <pre id="testOutput" class="output">Нажмите «Запустить проверку», чтобы увидеть результат рерайта и маршрутизации.</pre>
-      </div>
 
-      <div class="card">
-        <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+        <div class="setting-row">
           <div>
-            <h2 style="margin:0;">Индекс локальных скиллов и плагинов</h2>
-            <p class="sub" style="margin:2px 0 0;">Полный поиск по всем установленным скиллам, включая скрытые лимитом контекста.</p>
+            <strong>Компактная карточка оркестратора в чате</strong>
+            <span>Отображает в Antigravity аккуратную сводку технического ТЗ и подобранных скиллов.</span>
           </div>
-          <button id="btnReindex" class="btn">Пересобрать индекс</button>
+          <label class="ios-switch">
+            <input id="chkUserCard" type="checkbox" />
+            <span class="ios-slider"></span>
+          </label>
         </div>
-        <div class="stats-row" id="indexStats"></div>
-        <div class="row" style="margin-bottom: 14px;">
-          <input id="skillSearch" class="grow" type="text" placeholder="Поиск по скиллам на русском или английском (например: презентация, supabase, react, тесты)..." />
-          <button id="btnSearchSkills" class="btn">Найти</button>
+
+        <div class="setting-row">
+          <div>
+            <strong>Таймаут ответа модели-рерайтера (мс)</strong>
+            <span>При превышении оркестратор автоматически переключается на мгновенный локальный индекс.</span>
+          </div>
+          <input id="inpTimeout" type="number" min="3000" max="60000" step="1000" style="width: 118px; text-align: right;" class="mono" />
         </div>
-        <div id="skillsResults"></div>
+
+        <div style="margin-top: 18px;">
+          <button id="btnSaveSettings" type="button" class="btn btn-primary">Сохранить настройки</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: HOSTS -->
+    <section id="tab-hosts" class="panel">
+      <div class="glass-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Подключение к ИИ-программам и IDE</h2>
+            <p class="sub">Нативные хуки для Antigravity, Claude Code и Cursor; локальный MCP-сервер и правило для OpenCode, VS Code, Cline, Roo и Codex.</p>
+          </div>
+        </div>
+        <div id="hostsList" class="data-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PLAYGROUND & SKILLS -->
+    <section id="tab-playground" class="panel">
+      <div class="stack">
+        <div class="glass-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Песочница рерайта и маршрутизации</h2>
+              <p class="sub">Проверьте, во что оркестратор превратит ваш запрос и какие скиллы, MCP и субагенты выберет.</p>
+            </div>
+          </div>
+          <div class="field">
+            <label for="testPromptInput">Тестовый запрос (RU / EN)</label>
+            <textarea id="testPromptInput" rows="3" placeholder="сделай лендинг для кофейни по этому макету и подключи базу пользователей"></textarea>
+          </div>
+          <div class="row" style="margin-bottom: 16px; align-items: flex-end;">
+            <div class="field grow" style="margin-bottom: 0;">
+              <label for="testAttach">Вложение (например hero-mockup.png или budget.xlsx)</label>
+              <input id="testAttach" type="text" placeholder="hero-mockup.png" />
+            </div>
+            <label style="display:inline-flex; align-items:center; gap:9px; height:40px; padding:0 8px; color:var(--ink-secondary); font-size:13px; cursor:pointer;">
+              <span class="ios-switch">
+                <input id="chkNoLlm" type="checkbox" />
+                <span class="ios-slider"></span>
+              </span>
+              Без LLM (только индекс)
+            </label>
+            <button id="btnRunTest" type="button" class="btn btn-primary">Запустить проверку</button>
+          </div>
+          <pre id="testOutput" class="output">Нажмите «Запустить проверку», чтобы увидеть переписанный промпт и выбранные скиллы.</pre>
+        </div>
+
+        <div class="glass-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Индекс локальных скиллов и плагинов</h2>
+              <p class="sub">Поиск по всем установленным скиллам, включая скрытые лимитом контекстного бюджета.</p>
+            </div>
+            <button id="btnReindex" type="button" class="btn btn-sm">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+              Пересобрать индекс
+            </button>
+          </div>
+          <div class="metrics-strip" id="indexStats"></div>
+          <div class="row" style="margin-bottom: 16px;">
+            <input id="skillSearch" class="grow" type="text" placeholder="Поиск по скиллам на русском или английском (презентация, supabase, react, тесты)..." />
+            <button id="btnSearchSkills" type="button" class="btn">Найти</button>
+          </div>
+          <div id="skillsResults" class="data-list"></div>
+        </div>
       </div>
     </section>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
     const TOKEN = document.querySelector('meta[name="orch-token"]')?.getAttribute('content') || '';
@@ -543,7 +1072,7 @@ export function renderDashboardHtml(csrfToken: string): string {
     function showToast(msg, isError = false) {
       const el = document.getElementById('toast');
       el.textContent = msg;
-      el.className = 'toast ' + (isError ? 'err' : 'ok');
+      el.className = 'toast' + (isError ? ' err' : '');
       el.style.display = 'block';
       clearTimeout(el._timer);
       el._timer = setTimeout(() => { el.style.display = 'none'; }, 4200);
@@ -567,15 +1096,26 @@ export function renderDashboardHtml(csrfToken: string): string {
     });
 
     document.querySelectorAll('.mode-card').forEach((card) => {
-      card.addEventListener('click', () => {
+      const activate = () => {
         selectedMode = card.dataset.mode;
         renderModeCards();
+      };
+      card.addEventListener('click', activate);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
       });
+    });
+
+    document.getElementById('btnToggleKey').addEventListener('click', () => {
+      const inp = document.getElementById('provApiKey');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
     });
 
     function renderModeCards() {
       document.querySelectorAll('.mode-card').forEach((card) => {
-        card.classList.toggle('selected', card.dataset.mode === selectedMode);
+        const isSel = card.dataset.mode === selectedMode;
+        card.classList.toggle('selected', isSel);
+        card.setAttribute('aria-checked', String(isSel));
       });
     }
 
@@ -598,14 +1138,15 @@ export function renderDashboardHtml(csrfToken: string): string {
       provList.innerHTML = state.providers.map((p) => {
         const isActive = p.id === state.config.activeProvider;
         const modelInfo = isActive ? state.config.activeModel : (p.declaredModels[0] || 'auto');
-        return '<div class="list-item">' +
-          '<div><strong>' + escapeHtml(p.name) + ' <span class="mono" style="color:var(--muted)">(' + escapeHtml(p.id) + ')</span></strong>' +
-          '<small>' + escapeHtml(p.kind) + (p.baseURL ? ' · ' + escapeHtml(p.baseURL) : '') + ' · Ключ: ' + escapeHtml(p.maskedKey) + '</small></div>' +
+        return '<div class="data-row">' +
+          '<div class="data-row-main"><div class="data-row-title">' + escapeHtml(p.name) +
+          ' <span class="mono" style="color:var(--ink-muted);font-weight:400">(' + escapeHtml(p.id) + ')</span></div>' +
+          '<div class="data-row-meta">' + escapeHtml(p.kind) + (p.baseURL ? ' · ' + escapeHtml(p.baseURL) : '') + ' · Ключ: <span class="mono">' + escapeHtml(p.maskedKey) + '</span></div></div>' +
           '<div class="row">' +
           (isActive ? '<span class="badge badge-active">Активен: ' + escapeHtml(modelInfo) + '</span>' :
-            '<button class="btn" data-activate="' + escapeHtml(p.id) + '" data-default-model="' + escapeHtml(modelInfo) + '">Активировать</button>') +
-          '<button class="btn" data-check-prov="' + escapeHtml(p.id) + '">Модели</button>' +
-          (p.id !== 'agy' ? '<button class="btn btn-danger" data-del-prov="' + escapeHtml(p.id) + '">Удалить</button>' : '') +
+            '<button class="btn btn-sm btn-primary" data-activate="' + escapeHtml(p.id) + '" data-default-model="' + escapeHtml(modelInfo) + '">Активировать</button>') +
+          '<button class="btn btn-sm" data-check-prov="' + escapeHtml(p.id) + '">Модели</button>' +
+          (p.id !== 'agy' ? '<button class="btn btn-sm btn-danger" data-del-prov="' + escapeHtml(p.id) + '">Удалить</button>' : '') +
           '</div></div>';
       }).join('');
 
@@ -643,12 +1184,12 @@ export function renderDashboardHtml(csrfToken: string): string {
 
       const hostsList = document.getElementById('hostsList');
       hostsList.innerHTML = state.hosts.map((h) => {
-        return '<div class="list-item">' +
-          '<div><strong>' + escapeHtml(h.label) + '</strong>' +
-          '<small>' + (h.mode === 'native-hooks' ? 'Нативные хуки (100% автоперехват)' : 'Локальный MCP-сервер + правило AGENTS.md') + ' · ' + escapeHtml(h.markerPath) + '</small></div>' +
+        return '<div class="data-row">' +
+          '<div class="data-row-main"><div class="data-row-title">' + escapeHtml(h.label) + '</div>' +
+          '<div class="data-row-meta">' + (h.mode === 'native-hooks' ? 'Нативные хуки (100% автоперехват)' : 'Локальный MCP-сервер + правило AGENTS.md') + ' · <span class="mono">' + escapeHtml(h.markerPath) + '</span></div></div>' +
           '<div class="row">' +
           (h.detected ? '<span class="badge badge-active">Найден</span>' : '<span class="badge">Не найден</span>') +
-          '<button class="btn btn-primary" data-install-host="' + escapeHtml(h.host) + '">Подключить</button>' +
+          '<button class="btn btn-sm btn-primary" data-install-host="' + escapeHtml(h.host) + '">Подключить</button>' +
           '</div></div>';
       }).join('');
 
@@ -664,15 +1205,15 @@ export function renderDashboardHtml(csrfToken: string): string {
       });
 
       document.getElementById('indexStats').innerHTML =
-        '<div class="stat-box"><div class="num">' + state.indexStats.skills + '</div><div class="lbl">Скиллов</div></div>' +
-        '<div class="stat-box"><div class="num">' + state.indexStats.plugins + '</div><div class="lbl">Плагинов</div></div>' +
-        '<div class="stat-box"><div class="num">' + state.indexStats.subagents + '</div><div class="lbl">Субагентов</div></div>';
+        '<div class="metric-item"><span class="metric-val">' + state.indexStats.skills + '</span><span class="metric-lbl">скиллов</span></div>' +
+        '<div class="metric-item"><span class="metric-val">' + state.indexStats.plugins + '</span><span class="metric-lbl">плагинов</span></div>' +
+        '<div class="metric-item"><span class="metric-val">' + state.indexStats.subagents + '</span><span class="metric-lbl">субагентов</span></div>';
     }
 
     async function runDiscovery(overridePayload) {
       const hint = document.getElementById('discoverHint');
       const sel = document.getElementById('modelSelect');
-      hint.textContent = 'Опрос доступных моделей...';
+      hint.textContent = 'Опрос моделей...';
       try {
         const preset = document.getElementById('provPreset').value;
         const payload = overridePayload || {
@@ -697,7 +1238,7 @@ export function renderDashboardHtml(csrfToken: string): string {
             sel.appendChild(opt);
           });
           document.getElementById('modelManual').value = res.models[0].id;
-          hint.textContent = 'Найдено моделей: ' + res.models.length + (res.warning ? ' · ' + res.warning : '');
+          hint.textContent = 'Найдено: ' + res.models.length + (res.warning ? ' · ' + res.warning : '');
         }
       } catch (e) {
         hint.textContent = 'Ошибка: ' + e.message;
@@ -788,13 +1329,14 @@ export function renderDashboardHtml(csrfToken: string): string {
       try {
         const res = await api('/api/skills?q=' + encodeURIComponent(q), { method: 'GET' });
         if (res.skills.length === 0) {
-          box.innerHTML = '<p style="color:var(--muted)">Ничего не найдено.</p>';
+          box.innerHTML = '<div class="data-row"><div class="data-row-meta">Ничего не найдено по запросу.</div></div>';
           return;
         }
         box.innerHTML = res.skills.map((s) =>
-          '<div class="list-item"><div><strong>' + escapeHtml(s.name) + ' <span class="badge">' + escapeHtml(s.source) + '</span></strong>' +
-          '<small>' + escapeHtml(s.description.slice(0, 180)) + '</small></div>' +
-          '<span class="mono" style="color:var(--muted)">' + (s.score !== undefined ? 'score ' + s.score : '') + '</span></div>'
+          '<div class="data-row"><div class="data-row-main"><div class="data-row-title">' + escapeHtml(s.name) +
+          ' <span class="badge">' + escapeHtml(s.source) + '</span></div>' +
+          '<div class="data-row-meta">' + escapeHtml(s.description.slice(0, 180)) + '</div></div>' +
+          (s.score !== undefined ? '<span class="mono" style="color:var(--ink-muted)">score ' + s.score + '</span>' : '') + '</div>'
         ).join('');
       } catch (e) { showToast(e.message, true); }
     }

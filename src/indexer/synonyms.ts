@@ -45,7 +45,7 @@ export const MULTIMODAL_ATTACHMENT_RULES: readonly AttachmentRule[] = [
   },
   {
     kind: 'spreadsheet',
-    patterns: [/\.(xlsx|xls|csv|tsv|ods)\b/i, /docs\.google\.com\/spreadsheets/i],
+    patterns: [/\.(xlsx|xls|ods)\b/i, /docs\.google\.com\/spreadsheets/i],
     skillBoosts: ['xlsx', 'gdrive'],
     mcpBoosts: [],
   },

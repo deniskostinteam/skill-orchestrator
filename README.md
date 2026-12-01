@@ -97,7 +97,11 @@ skill-orchestrator ui --port 4789
 
 Откройте в браузере **`http://127.0.0.1:4789`**.
 
-В Web-панели доступны 4 раздела:
+<p align="center">
+  <img src="assets/ui-preview.png" width="880" alt="Skill Orchestrator — Apple/Tesla Liquid Glass Web UI" />
+</p>
+
+В Web-панели (в светлом стиле Apple Liquid Glass × Tesla Console) доступны 4 раздела:
 1. **API-ключи и модели:**
    - Вставьте API-ключ (**Google Gemini**, **OpenRouter**, **OpenAI**, **Anthropic**, **Groq**, **DeepSeek**, локальный **Ollama** или сторонний OpenAI-совместимый шлюз) или выберите бесплатный режим без ключей **Antigravity CLI (`agy`)**.
    - Нажмите **«Проверить ключ и загрузить модели»** — оркестратор сам определит провайдера по формату ключа/URL, опросит `/models`, отфильтрует не-чатовые модели (`embedding`, `tts`, `whisper`) и пометит быстрые модели значком `[быстрая]`.
