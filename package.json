@@ -1,0 +1,51 @@
+{
+  "name": "skill-orchestrator",
+  "version": "1.0.0",
+  "description": "Cross-platform AI skill, plugin, and prompt orchestrator with hybrid LLM rewriting and live model discovery for Antigravity, Claude Code, Cursor, VS Code, Cline, Roo Code, OpenCode, and Codex.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "skill-orchestrator": "./dist/cli.js"
+  },
+  "files": [
+    "dist/",
+    "assets/",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/deniskostinteam/skill-orchestrator.git"
+  },
+  "homepage": "https://github.com/deniskostinteam/skill-orchestrator#readme",
+  "bugs": {
+    "url": "https://github.com/deniskostinteam/skill-orchestrator/issues"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs --tests && node --test dist-test/*.test.js",
+    "prepublishOnly": "npm run typecheck && npm run build"
+  },
+  "keywords": [
+    "ai-agents",
+    "skills",
+    "mcp",
+    "orchestrator",
+    "prompt-rewriter",
+    "antigravity",
+    "claude-code",
+    "opencode",
+    "cursor",
+    "cline",
+    "vscode"
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}
