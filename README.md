@@ -36,6 +36,11 @@
 
 ## Архитектура
 
+> **Интерактивная карта разработки (`/graphify`):**
+> - Архитектурный отчёт с ключевыми узлами и сообществами: [graphify-out/GRAPH_REPORT.md](graphify-out/GRAPH_REPORT.md)
+> - Интерактивный граф (открывается в браузере без сервера): `graphify-out/graph.html`
+> - Автообновление карты после изменений кода: `npm run map` (или автоматически через `graphify hook install`)
+
 ```mermaid
 flowchart TD
     subgraph P0["Контур 0 · Индексатор экосистемы"]

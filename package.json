@@ -28,6 +28,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/build.mjs --tests && node --test dist-test/*.test.js",
+    "map": "graphify update . && graphify export html",
     "prepublishOnly": "npm run typecheck && npm run build"
   },
   "keywords": [
