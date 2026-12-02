@@ -1,6 +1,7 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installAntigravityPlugin } from '../adapters/antigravity.js';
@@ -13,6 +14,7 @@ import {
 import {
   defaultBaseUrlForKind,
   detectProviderKind,
+  ensureUiAccessToken,
   getConfigPath,
   isValidMode,
   listConfiguredProviderIds,
@@ -27,7 +29,7 @@ import { matchCandidates } from '../core/matcher.js';
 import { formatSystemInstruction, formatUserCardMarkdown, orchestratePrompt } from '../core/rewriter.js';
 import { buildSkillIndex, loadOrBuildSkillIndex } from '../indexer/scanner.js';
 import { discoverModels, discoverModelsFromProvider } from '../providers/discovery.js';
-import { renderDashboardHtml } from './template.js';
+import { renderAuthGateHtml, renderDashboardHtml } from './template.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const bundleMtimeMs = (() => {
@@ -42,6 +44,7 @@ export interface UiServerOptions {
   readonly port?: number;
   readonly host?: string;
   readonly configPath?: string;
+  readonly accessToken?: string;
   readonly logoPath?: string;
   readonly distDir?: string;
   readonly fetchImpl?: typeof fetch;
@@ -82,7 +85,84 @@ async function readJsonBody(req: IncomingMessage, maxBytes = 512 * 1024): Promis
 
 function isLocalHostHeader(hostHeader: string | undefined): boolean {
   if (!hostHeader) return true;
-  return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(hostHeader.trim());
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(hostHeader.trim());
+}
+
+function extractHostName(hostHeader: string | undefined): string {
+  if (!hostHeader) return '';
+  const trimmed = hostHeader.trim();
+  if (trimmed.startsWith('[')) {
+    const endIdx = trimmed.indexOf(']');
+    return endIdx !== -1 ? trimmed.slice(0, endIdx + 1).toLowerCase() : trimmed.toLowerCase();
+  }
+  return trimmed.replace(/:\d+$/, '').toLowerCase();
+}
+
+function isLoopbackRemoteAddr(addr: string | undefined): boolean {
+  if (!addr) return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function safeTokenEquals(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+function computeSessionCookie(secret: string): string {
+  return createHmac('sha256', secret).update('skill-orchestrator-ui-v1').digest('hex');
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function isAllowedHostHeader(
+  hostHeader: string | undefined,
+  bindHost: string,
+  configPath?: string,
+): boolean {
+  if (isLocalHostHeader(hostHeader)) return true;
+  if (bindHost === '127.0.0.1' || bindHost === 'localhost') {
+    return false;
+  }
+  const hostname = extractHostName(hostHeader);
+  if (!hostname) return false;
+  if (hostname === bindHost.toLowerCase()) return true;
+
+  const ifaces = networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.address.toLowerCase() === hostname) {
+        return true;
+      }
+    }
+  }
+
+  const pubUrl = loadConfig(configPath).uiPublicUrl;
+  if (pubUrl) {
+    try {
+      const parsed = new URL(pubUrl);
+      if (parsed.hostname.toLowerCase() === hostname) {
+        return true;
+      }
+    } catch {
+      // Ignore invalid configured public URL
+    }
+  }
+  return false;
 }
 
 function resolveLogoFile(customPath?: string): string | undefined {
@@ -94,7 +174,7 @@ function resolveLogoFile(customPath?: string): string | undefined {
   return candidates.find((p) => existsSync(p));
 }
 
-function buildSafeState(configPath?: string): Record<string, unknown> {
+function buildSafeState(configPath?: string, securityMode: 'localhost' | 'remote-token' = 'localhost'): Record<string, unknown> {
   const config = loadConfig(configPath);
   const index = loadOrBuildSkillIndex();
   const providerIds = listConfiguredProviderIds(config);
@@ -114,6 +194,7 @@ function buildSafeState(configPath?: string): Record<string, unknown> {
 
   return {
     configPath: getConfigPath(configPath),
+    securityMode,
     config: {
       mode: config.mode,
       activeProvider: config.activeProvider,
@@ -138,13 +219,20 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
   const requestedPort = options.port ?? 4789;
   const csrfToken = randomBytes(24).toString('hex');
   const html = renderDashboardHtml(csrfToken);
+  const authGateHtml = renderAuthGateHtml();
   const distDir = options.distDir || __dirname;
   let boundPort = requestedPort;
+  const isLocalOnly = bindHost === '127.0.0.1' || bindHost === 'localhost';
+  const remoteAccessToken =
+    options.accessToken || (isLocalOnly ? undefined : ensureUiAccessToken(options.configPath));
+  const expectedCookie = remoteAccessToken ? computeSessionCookie(remoteAccessToken) : '';
+  const securityMode: 'localhost' | 'remote-token' = remoteAccessToken ? 'remote-token' : 'localhost';
+  const authRateMap = new Map<string, { count: number; resetAt: number }>();
 
   const server = createServer((req, res) => {
     void (async () => {
       try {
-        if (!isLocalHostHeader(req.headers.host)) {
+        if (!isAllowedHostHeader(req.headers.host, bindHost, options.configPath)) {
           sendJson(res, 403, { error: 'Forbidden host header' });
           return;
         }
@@ -152,24 +240,25 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
         const parsedUrl = new URL(req.url || '/', `http://${bindHost}`);
         const pathname = parsedUrl.pathname;
         const method = (req.method || 'GET').toUpperCase();
+        const isLoopbackLocal =
+          isLoopbackRemoteAddr(req.socket.remoteAddress) && isLocalHostHeader(req.headers.host);
 
         if (method === 'GET' && pathname === '/api/health') {
-          sendJson(res, 200, {
-            ok: true,
-            service: 'skill-orchestrator-ui',
-            pid: process.pid,
-            port: boundPort,
-            bundleMtimeMs,
-          });
-          return;
-        }
-
-        if (method === 'GET' && pathname === '/') {
-          res.writeHead(200, {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store',
-          });
-          res.end(html);
+          if (isLoopbackLocal) {
+            sendJson(res, 200, {
+              ok: true,
+              service: 'skill-orchestrator-ui',
+              pid: process.pid,
+              port: boundPort,
+              bindHost,
+              bundleMtimeMs,
+            });
+          } else {
+            sendJson(res, 200, {
+              ok: true,
+              service: 'skill-orchestrator-ui',
+            });
+          }
           return;
         }
 
@@ -185,8 +274,83 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Runn
           return;
         }
 
+        if (remoteAccessToken && method === 'GET' && pathname === '/') {
+          const queryToken = (parsedUrl.searchParams.get('token') || '').trim();
+          if (queryToken && safeTokenEquals(queryToken, remoteAccessToken)) {
+            res.writeHead(302, {
+              'Set-Cookie': `orch_session=${expectedCookie}; HttpOnly; Path=/; Max-Age=2592000; SameSite=Lax`,
+              Location: '/',
+              'Cache-Control': 'no-store',
+            });
+            res.end();
+            return;
+          }
+        }
+
+        if (remoteAccessToken && method === 'POST' && pathname === '/api/auth') {
+          const clientKey = req.socket.remoteAddress || 'unknown';
+          const now = Date.now();
+          const entry = authRateMap.get(clientKey);
+          if (entry && now < entry.resetAt && entry.count >= 10) {
+            sendJson(res, 429, { error: 'Слишком много попыток входа — повторите через минуту' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const provided = typeof body.token === 'string' ? body.token.trim() : '';
+          if (safeTokenEquals(provided, remoteAccessToken)) {
+            authRateMap.delete(clientKey);
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Set-Cookie': `orch_session=${expectedCookie}; HttpOnly; Path=/; Max-Age=2592000; SameSite=Lax`,
+              'Cache-Control': 'no-store',
+            });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+          const nextCount = entry && now < entry.resetAt ? entry.count + 1 : 1;
+          authRateMap.set(clientKey, {
+            count: nextCount,
+            resetAt: entry && now < entry.resetAt ? entry.resetAt : now + 60_000,
+          });
+          sendJson(res, 401, { error: 'Неверный токен доступа' });
+          return;
+        }
+
+        let isAuthed = !remoteAccessToken || isLoopbackLocal;
+        if (!isAuthed && remoteAccessToken) {
+          const cookies = parseCookies(req.headers.cookie);
+          const cookieVal = cookies.orch_session || '';
+          const authHeader = String(req.headers.authorization || '');
+          const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+          isAuthed =
+            safeTokenEquals(cookieVal, expectedCookie) ||
+            safeTokenEquals(bearerToken, remoteAccessToken);
+        }
+
+        if (!isAuthed) {
+          if (method === 'GET' && pathname === '/') {
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(authGateHtml);
+            return;
+          }
+          sendJson(res, 401, { error: 'Unauthorized: valid access token required' });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/') {
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(html);
+          return;
+        }
+
         if (method === 'GET' && pathname === '/api/state') {
-          sendJson(res, 200, buildSafeState(options.configPath));
+          sendJson(res, 200, buildSafeState(options.configPath, securityMode));
           return;
         }
 

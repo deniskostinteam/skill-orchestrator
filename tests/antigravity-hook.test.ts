@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -148,23 +148,43 @@ test('Antigravity PreInvocation handles all 3 modes, reactive transcript errors 
         disableLlm: true,
         launchUiImpl: async () => {
           launchCalls += 1;
-          return { url: 'http://127.0.0.1:4789', opened: true };
+          return {
+            displayUrl: 'http://203.0.113.10:4789',
+            browserUrl: 'http://203.0.113.10:4789/?token=secret-demo-token-1234',
+            opened: false,
+            isRemote: true,
+          };
         },
       },
     )) as { injectSteps?: { systemMessage?: { systemMessage?: string; metadata?: { user_markdown?: string } } }[] };
     assert.equal(launchCalls, 1);
-    assert.ok(uiFastResp.injectSteps?.[0]?.systemMessage?.systemMessage?.includes('http://127.0.0.1:4789'));
-    assert.ok(uiFastResp.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown?.includes('http://127.0.0.1:4789'));
+    const uiSys = uiFastResp.injectSteps?.[0]?.systemMessage?.systemMessage ?? '';
+    const uiCard = uiFastResp.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? '';
+    assert.ok(uiSys.includes('http://203.0.113.10:4789'));
+    assert.ok(!uiSys.includes('secret-demo-token-1234'));
+    assert.ok(uiCard.includes('secret-demo-token-1234'));
 
-    const installed = installAntigravityPlugin({ hookScriptPath: join(dir, 'hook.js'), homeDir: dir });
+    const installed = installAntigravityPlugin({
+      hookScriptPath: join(dir, 'hook.js'),
+      homeDir: dir,
+      uiEndpoint: {
+        isRemote: true,
+        displayUrl: 'http://203.0.113.10:4789',
+        browserUrl: 'http://203.0.113.10:4789/?token=secret-demo-token-1234',
+        localUrl: 'http://127.0.0.1:4789',
+      },
+    });
     assert.equal(installed.files.length, 6);
     assert.ok(existsSync(join(installed.pluginDir, 'plugin.json')));
     assert.ok(existsSync(join(installed.pluginDir, 'hooks.json')));
     assert.ok(existsSync(join(installed.pluginDir, 'mcp_config.json')));
     assert.ok(existsSync(join(installed.pluginDir, 'rules', 'AGENTS.md')));
     assert.ok(existsSync(join(installed.pluginDir, 'skills', 'orchestrator-ui', 'SKILL.md')));
-    assert.ok(existsSync(join(installed.pluginDir, 'README.md')));
-    assert.ok(readFileSync(join(installed.pluginDir, 'README.md'), 'utf8').includes('http://127.0.0.1:4789'));
+    const readmePath = join(installed.pluginDir, 'README.md');
+    assert.ok(existsSync(readmePath));
+    assert.equal(statSync(readmePath).mode & 0o777, 0o600);
+    const readmeText = readFileSync(readmePath, 'utf8');
+    assert.ok(readmeText.includes('http://203.0.113.10:4789/?token=secret-demo-token-1234'));
     assert.ok(readFileSync(join(installed.pluginDir, 'mcp_config.json'), 'utf8').includes('--auto-ui'));
   } finally {
     rmSync(dir, { recursive: true, force: true });

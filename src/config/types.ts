@@ -49,6 +49,9 @@ export interface OrchestratorConfig {
   readonly timeoutMs: number;
   readonly showUserCard: boolean;
   readonly agyBinary?: string;
+  readonly uiBindHost?: 'auto' | '127.0.0.1' | '0.0.0.0';
+  readonly uiPublicUrl?: string;
+  readonly uiAccessToken?: string;
   readonly providers: Readonly<Record<string, StandardProviderConfig>>;
   /**
    * OpenCode-compatible custom provider map:

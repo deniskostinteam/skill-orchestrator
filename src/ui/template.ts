@@ -779,9 +779,9 @@ export function renderDashboardHtml(csrfToken: string): string {
           <span class="status-dot"></span>
           <span id="headerStatus" class="mono">Загрузка...</span>
         </div>
-        <div class="sec-capsule" title="Локальный сервер только на 127.0.0.1, CSRF-токен и права 0600">
+        <div class="sec-capsule" title="Защищённое локальное хранилище ключей (права 0600) и CSRF-токен">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span class="mono">127.0.0.1 · 0600</span>
+          <span id="secBadgeText" class="mono">127.0.0.1 · 0600</span>
         </div>
       </div>
     </header>
@@ -1128,6 +1128,10 @@ export function renderDashboardHtml(csrfToken: string): string {
       selectedMode = state.config.mode;
       document.getElementById('headerStatus').textContent =
         state.config.activeProvider + ' / ' + state.config.activeModel + ' · ' + state.config.mode;
+      const secBadge = document.getElementById('secBadgeText');
+      if (secBadge) {
+        secBadge.textContent = state.securityMode === 'remote-token' ? 'Token Auth · 0600' : '127.0.0.1 · 0600';
+      }
       document.getElementById('configPathBadge').textContent = state.configPath;
       document.getElementById('chkStopGate').checked = Boolean(state.config.stopGate);
       document.getElementById('chkUserCard').checked = Boolean(state.config.showUserCard);
@@ -1357,6 +1361,146 @@ export function renderDashboardHtml(csrfToken: string): string {
     }
 
     refresh().then(searchSkills).catch((e) => showToast(e.message, true));
+  </script>
+</body>
+</html>`;
+}
+
+export function renderAuthGateHtml(): string {
+  return `<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skill Orchestrator — Авторизация</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+      color: #11151d;
+      background-color: #eceff4;
+      background-image:
+        radial-gradient(ellipse 70% 55% at 12% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0) 68%),
+        radial-gradient(ellipse 60% 50% at 88% 8%, rgba(210, 220, 234, 0.72) 0%, rgba(210, 220, 234, 0) 65%),
+        linear-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .gate {
+      width: 100%;
+      max-width: 440px;
+      padding: 28px;
+      border-radius: 24px;
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid rgba(15, 23, 42, 0.09);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.96),
+        0 20px 50px -20px rgba(15, 23, 42, 0.16);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+    .brand img { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; }
+    h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.025em; }
+    p { margin: 4px 0 0; font-size: 13px; color: #525b6b; line-height: 1.5; }
+    label { display: block; margin: 16px 0 6px; font-size: 12.5px; font-weight: 500; color: #525b6b; }
+    input {
+      width: 100%;
+      padding: 11px 13px;
+      border-radius: 12px;
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(242, 245, 250, 0.9);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus {
+      background: #ffffff;
+      border-color: rgba(15, 23, 42, 0.3);
+      box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.08);
+    }
+    button {
+      margin-top: 14px;
+      width: 100%;
+      padding: 11px 16px;
+      border-radius: 12px;
+      border: 1px solid #14171f;
+      background: #14171f;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover { background: #262c38; }
+    .hint {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(15, 23, 42, 0.07);
+      font-size: 12px;
+      color: #6b7485;
+      line-height: 1.55;
+    }
+    code {
+      font-family: 'JetBrains Mono', monospace;
+      background: rgba(15, 23, 42, 0.06);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: #11151d;
+    }
+    .err { margin-top: 10px; font-size: 12.5px; color: #b93030; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <main class="gate">
+    <div class="brand">
+      <img src="/assets/logo.png" alt="Skill Orchestrator" onerror="this.style.display='none'" />
+      <div>
+        <h1>Skill Orchestrator</h1>
+        <p>Защищённый доступ к панели настроек удалённого сервера</p>
+      </div>
+    </div>
+    <form id="authForm">
+      <label for="tokenInput">Токен доступа (uiAccessToken)</label>
+      <input id="tokenInput" type="password" autocomplete="current-password" placeholder="Вставьте токен или откройте ссылку из Antigravity" required />
+      <button type="submit">Войти в панель</button>
+      <div id="errBox" class="err" role="alert"></div>
+    </form>
+    <div class="hint">
+      Откройте ссылку напрямую со страницы <strong>Plugins → Skill Orchestrator → Overview</strong> в Antigravity или получите её командой <code>skill-orchestrator ui-url</code>.
+    </div>
+  </main>
+  <script>
+    document.getElementById('authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('errBox');
+      errBox.textContent = '';
+      const token = document.getElementById('tokenInput').value.trim();
+      try {
+        const res = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errBox.textContent = data.error || ('Ошибка ' + res.status);
+          return;
+        }
+        window.location.replace('/');
+      } catch (err) {
+        errBox.textContent = 'Сетевая ошибка: ' + err.message;
+      }
+    });
   </script>
 </body>
 </html>`;

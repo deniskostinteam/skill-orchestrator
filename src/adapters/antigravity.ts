@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { loadConfig } from '../config/store.js';
@@ -17,7 +17,7 @@ import {
 } from '../core/rewriter.js';
 import { evaluateStopGate } from '../core/stop-gate.js';
 import { buildSkillIndex, loadOrBuildSkillIndex } from '../indexer/scanner.js';
-import { ensureUiDaemonRunning, openBrowserUrl } from '../ui/launcher.js';
+import { ensureUiDaemonRunning, openBrowserUrl, resolveUiEndpointInfo } from '../ui/launcher.js';
 
 const OPEN_WEB_UI_PROMPT_RE =
   /^\s*(?:\/orchestrator-ui(?=$|\s)|(?:открой|запусти|покажи|включи|open|launch|start)(?=$|[\s.,!?:;()\-])[\s\S]{0,80}(?:web[\s-]*ui|веб[-\s]*панел|панел[ьи]\s+настроек(?:\s+skill[\s-]*orchestrator|\s+оркестратора)?|skill[\s-]*orchestrator\s+ui|пульт\s+оркестратора))/i;
@@ -48,7 +48,13 @@ export async function handleAntigravityHook(
     readonly index?: SkillIndex;
     readonly disableLlm?: boolean;
     readonly disableUiAutoStart?: boolean;
-    readonly launchUiImpl?: () => Promise<{ readonly url: string; readonly opened: boolean }>;
+    readonly launchUiImpl?: () => Promise<{
+      readonly url?: string;
+      readonly displayUrl?: string;
+      readonly browserUrl?: string;
+      readonly opened: boolean;
+      readonly isRemote?: boolean;
+    }>;
     readonly fetchImpl?: typeof fetch;
   },
 ): Promise<Record<string, unknown>> {
@@ -80,16 +86,27 @@ export async function handleAntigravityHook(
           ? await options.launchUiImpl()
           : await (async () => {
               const daemon = await ensureUiDaemonRunning();
-              const opened = openBrowserUrl(daemon.url);
-              return { url: daemon.url, opened };
+              const opened = daemon.isRemote ? false : openBrowserUrl(daemon.url);
+              return {
+                displayUrl: daemon.displayUrl,
+                browserUrl: daemon.browserUrl,
+                opened,
+                isRemote: daemon.isRemote,
+              };
             })();
+        const fallbackUrl = 'url' in launched ? launched.url : undefined;
+        const displayUrl = launched.displayUrl || fallbackUrl || 'http://127.0.0.1:4789';
+        const browserUrl = launched.browserUrl || displayUrl;
+        const sysMsg = launched.isRemote
+          ? `[Skill Orchestrator] Панель настроек Web UI запущена на сервере (${displayUrl}). Защищённая ссылка для входа в 1 клик уже выведена пользователю карточкой выше — коротко подтверди готовность панели в 1 предложении без вывода токенов и не запускай терминальные команды.`
+          : `[Skill Orchestrator] Локальная панель настроек Web UI запущена (${displayUrl})${launched.opened ? ' и открыта в браузере пользователя' : ''}. Коротко подтверди это пользователю в 1–2 предложениях и дай кликабельную ссылку ${displayUrl}. Не вызывай терминальные команды.`;
         return {
           injectSteps: [
             {
               systemMessage: {
-                systemMessage: `[Skill Orchestrator] Локальная панель настроек Web UI запущена (${launched.url})${launched.opened ? ' и открыта в браузере пользователя' : ''}. Коротко подтверди это пользователю в 1–2 предложениях и дай кликабельную ссылку ${launched.url}. Не вызывай терминальные команды.`,
+                systemMessage: sysMsg,
                 metadata: {
-                  user_markdown: `**Skill Orchestrator · Web UI** активен → [Открыть панель настроек (${launched.url})](${launched.url})`,
+                  user_markdown: `**Skill Orchestrator · Web UI** активен → [Открыть панель настроек (${displayUrl})](${browserUrl})`,
                 },
               },
             },
@@ -180,6 +197,12 @@ export function installAntigravityPlugin(options: {
   readonly mcpScriptPath?: string;
   readonly homeDir?: string;
   readonly logoSourcePath?: string;
+  readonly uiEndpoint?: {
+    readonly displayUrl: string;
+    readonly browserUrl: string;
+    readonly localUrl: string;
+    readonly isRemote: boolean;
+  };
 }): { readonly pluginDir: string; readonly files: readonly string[] } {
   const home = options.homeDir || homedir();
   const pluginDir = join(home, '.gemini', 'config', 'plugins', 'skill-orchestrator');
@@ -187,6 +210,18 @@ export function installAntigravityPlugin(options: {
   const uiSkillDir = join(pluginDir, 'skills', 'orchestrator-ui');
   mkdirSync(rulesDir, { recursive: true });
   mkdirSync(uiSkillDir, { recursive: true });
+
+  const cfgPath = join(home, '.config', 'skill-orchestrator', 'config.json');
+  const endpoint =
+    options.uiEndpoint ??
+    (options.homeDir
+      ? {
+          isRemote: false,
+          displayUrl: 'http://127.0.0.1:4789',
+          browserUrl: 'http://127.0.0.1:4789',
+          localUrl: 'http://127.0.0.1:4789',
+        }
+      : resolveUiEndpointInfo({ configPath: cfgPath }));
 
   const absHook = resolve(options.hookScriptPath);
   const absMcp = resolve(options.mcpScriptPath || join(dirname(absHook), 'mcp.js'));
@@ -271,16 +306,25 @@ When the user asks to open, launch, or configure the Skill Orchestrator Web UI:
 2. Reply concisely with the live clickable link \`http://127.0.0.1:4789\`.
 `;
 
+  const webUiSection = endpoint.isRemote
+    ? `## Панель настроек (Web UI)
+
+- **[Открыть панель настроек Web UI — ${endpoint.displayUrl}](${endpoint.browserUrl})** *(защищённый вход в 1 клик для удалённого сервера; фоновый сервер активен)*
+- Или нажмите подсказку выше **«Открой панель настроек Skill Orchestrator (Web UI)»** — в чате появится прямая кнопка входа.
+- При закрытом внешнем порте фаерволом (SSH-туннель \`ssh -L 4789:127.0.0.1:4789 <server>\`): [${endpoint.localUrl}](${endpoint.localUrl})`
+    : `## Панель настроек (Web UI)
+
+- **[Открыть панель настроек Web UI — ${endpoint.displayUrl}](${endpoint.browserUrl})** *(фоновый сервер запускается автоматически при включённом плагине)*
+- Или нажмите подсказку выше **«Открой панель настроек Skill Orchestrator (Web UI)»** — вкладка браузера откроется автоматически.`;
+
   const readmeMd = `# Skill Orchestrator (Antigravity Plugin)
 
 Автоматический гибридный оркестратор скиллов, плагинов и технического рерайта промптов.
 
-## Панель настроек (Web UI)
-
-- **[Открыть панель настроек Web UI — http://127.0.0.1:4789](http://127.0.0.1:4789)** *(фоновый сервер запускается автоматически при включённом плагине)*
-- Или нажмите подсказку выше **«Открой панель настроек Skill Orchestrator (Web UI)»** — вкладка браузера откроется автоматически.
+${webUiSection}
 
 ## Управление через CLI
+- Показать / обновить защищённую ссылку Web UI: \`skill-orchestrator ui-url [--rotate-token]\`
 - Запуск / открытие Web UI: \`skill-orchestrator ui --open\`
 - Переключение режима: \`skill-orchestrator mode <full_autopilot|smart_autopilot|confirm_always>\`
 - Настройка в терминале: \`skill-orchestrator init\`
@@ -301,6 +345,13 @@ When the user asks to open, launch, or configure the Skill Orchestrator Web UI:
   write(join('rules', 'AGENTS.md'), agentsMd);
   write(join('skills', 'orchestrator-ui', 'SKILL.md'), uiSkillMd);
   write('README.md', readmeMd);
+  if (endpoint.isRemote) {
+    try {
+      chmodSync(join(pluginDir, 'README.md'), 0o600);
+    } catch {
+      // Non-POSIX filesystems ignore chmod
+    }
+  }
 
   if (hasLogo) {
     const assetsDir = join(pluginDir, 'assets');

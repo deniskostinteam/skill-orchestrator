@@ -4,7 +4,7 @@ import { matchCandidates } from '../core/matcher.js';
 import { analyzeOutputReactively, formatReactiveInjection, recordSuggested } from '../core/reactive.js';
 import { formatSystemInstruction, orchestratePrompt } from '../core/rewriter.js';
 import { loadOrBuildSkillIndex } from '../indexer/scanner.js';
-import { DEFAULT_UI_PORT, ensureUiDaemonRunning, openBrowserUrl } from '../ui/launcher.js';
+import { DEFAULT_UI_PORT, ensureUiDaemonRunning, openBrowserUrl, resolveUiEndpointInfo } from '../ui/launcher.js';
 import { writeOut } from '../utils/io.js';
 
 interface JsonRpcRequest {
@@ -183,9 +183,18 @@ export async function handleMcpRequest(
             : DEFAULT_UI_PORT;
         const shouldOpen = args.openBrowser !== false;
         const status = await ensureUiDaemonRunning({ port });
-        const opened = shouldOpen ? openBrowserUrl(status.url) : false;
-        const text = `Skill Orchestrator Web UI is active at ${status.url}${opened ? ' (opened in browser)' : ''}.`;
-        return okTool(id, text, { ...status, openedInBrowser: opened });
+        const opened = shouldOpen && !status.isRemote ? openBrowserUrl(status.url) : false;
+        const text = status.isRemote
+          ? `Skill Orchestrator Web UI is active on remote server at ${status.displayUrl} (token-protected). Open the 1-click authenticated link on Plugins → Skill Orchestrator → Overview or run "skill-orchestrator ui-url".`
+          : `Skill Orchestrator Web UI is active at ${status.displayUrl}${opened ? ' (opened in browser)' : ''}.`;
+        return okTool(id, text, {
+          url: status.displayUrl,
+          isRemote: status.isRemote,
+          port: status.port,
+          running: status.running,
+          startedNow: status.startedNow,
+          openedInBrowser: opened,
+        });
       }
 
       if (toolName === 'search_all_skills') {
@@ -202,13 +211,15 @@ export async function handleMcpRequest(
       if (toolName === 'orchestrator_status') {
         const index = loadOrBuildSkillIndex();
         const provider = resolveProvider(config);
+        const endpoint = resolveUiEndpointInfo();
         const info = {
           mode: config.mode,
           activeProvider: provider.id,
           providerKind: provider.kind,
           activeModel: config.activeModel,
           stopGate: config.stopGate,
-          webUiUrl: `http://127.0.0.1:${DEFAULT_UI_PORT}`,
+          webUiUrl: endpoint.displayUrl,
+          remoteMode: endpoint.isRemote,
           indexedSkills: index.skills.length,
           indexedPlugins: index.plugins.length,
           indexedSubagents: index.subagents.length,

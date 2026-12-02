@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -24,6 +25,7 @@ export const DEFAULT_CONFIG: OrchestratorConfig = {
   reactiveLlm: true,
   timeoutMs: 14000,
   showUserCard: true,
+  uiBindHost: 'auto',
   providers: {},
   provider: {},
 };
@@ -109,6 +111,16 @@ export function saveConfig(config: OrchestratorConfig, customPath?: string): str
     // Windows filesystems may ignore POSIX chmod
   }
   return filePath;
+}
+
+export function ensureUiAccessToken(customPath?: string, rotate = false): string {
+  const current = loadConfig(customPath);
+  if (!rotate && current.uiAccessToken && current.uiAccessToken.trim().length >= 24) {
+    return current.uiAccessToken.trim();
+  }
+  const token = randomBytes(24).toString('base64url');
+  saveConfig({ ...current, uiAccessToken: token }, customPath);
+  return token;
 }
 
 export function detectProviderKind(apiKey?: string, baseURL?: string, npmPkg?: string): ProviderKind {

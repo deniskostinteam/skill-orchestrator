@@ -11,6 +11,7 @@ import {
 import {
   defaultBaseUrlForKind,
   detectProviderKind,
+  ensureUiAccessToken,
   getConfigPath,
   importOpenCodeProviders,
   isValidMode,
@@ -26,7 +27,12 @@ import { formatSystemInstruction, formatUserCardMarkdown, orchestratePrompt } fr
 import { buildSkillIndex, loadOrBuildSkillIndex } from './indexer/scanner.js';
 import { startMcpStdioServer } from './mcp/server.js';
 import { discoverModels, discoverModelsFromProvider } from './providers/discovery.js';
-import { ensureUiDaemonRunning, openBrowserUrl, stopExistingUiDaemonIfAny } from './ui/launcher.js';
+import {
+  ensureUiDaemonRunning,
+  openBrowserUrl,
+  resolveUiEndpointInfo,
+  stopExistingUiDaemonIfAny,
+} from './ui/launcher.js';
 import { startUiServer } from './ui/server.js';
 import { writeErr, writeOut } from './utils/io.js';
 
@@ -56,7 +62,8 @@ function printHelp(): void {
 
 Usage:
   skill-orchestrator init | config                  Interactive setup wizard (API key, live model discovery, mode, host install)
-  skill-orchestrator ui [--port 4789] [--open] [--daemon]  Start local Web Settings Panel (http://127.0.0.1:4789)
+  skill-orchestrator ui [--port 4789] [--open] [--daemon]  Start local/remote Web Settings Panel (auto token auth on remote servers)
+  skill-orchestrator ui-url [--rotate-token]        Print 1-click authenticated Web UI URL (and optionally rotate access token)
   skill-orchestrator status                         Show active mode, provider, model, and index counts
   skill-orchestrator mode <mode>                    Switch mode: full_autopilot | smart_autopilot | confirm_always
   skill-orchestrator models [options]               Discover available models for a provider or API key
@@ -261,7 +268,7 @@ async function cmdInstall(args: readonly string[]): Promise<void> {
       restartIfStale: true,
     });
     if (ui.running) {
-      writeOut(`Background Web UI ready at: ${ui.url}`);
+      writeOut(`Background Web UI ready at: ${ui.displayUrl}${ui.isRemote ? ' (token-protected remote mode)' : ''}`);
     }
   }
 }
@@ -374,12 +381,29 @@ async function main(): Promise<void> {
       case 'config':
         await cmdInitInteractive();
         break;
+      case 'ui-url': {
+        const portFlag = getFlag(rest, '--port');
+        const port = portFlag ? Number(portFlag) : 4789;
+        const resolvedPort = Number.isFinite(port) ? port : 4789;
+        if (rest.includes('--rotate-token')) {
+          ensureUiAccessToken(undefined, true);
+          await stopExistingUiDaemonIfAny(resolvedPort);
+        }
+        const ui = await ensureUiDaemonRunning({
+          port: resolvedPort,
+          cliScriptPath: fileURLToPath(import.meta.url),
+          restartIfStale: true,
+        });
+        writeOut(ui.browserUrl);
+        break;
+      }
       case 'ui':
       case 'web': {
         const portFlag = getFlag(rest, '--port');
-        const hostFlag = getFlag(rest, '--host') || '127.0.0.1';
         const port = portFlag ? Number(portFlag) : 4789;
         const resolvedPort = Number.isFinite(port) ? port : 4789;
+        const endpoint = resolveUiEndpointInfo({ port: resolvedPort });
+        const hostFlag = getFlag(rest, '--host') || endpoint.bindHost;
         const shouldOpen = rest.includes('--open');
         const isDaemon = rest.includes('--daemon');
         const isForegroundSpawn = rest.includes('--foreground');
@@ -387,17 +411,21 @@ async function main(): Promise<void> {
         if (isDaemon) {
           const res = await ensureUiDaemonRunning({
             port: resolvedPort,
+            host: hostFlag,
             cliScriptPath: fileURLToPath(import.meta.url),
             restartIfStale: true,
           });
-          if (shouldOpen) {
+          if (shouldOpen && !res.isRemote) {
             openBrowserUrl(res.url);
           }
-          writeOut(`Skill Orchestrator Web UI daemon running at: ${res.url}`);
+          writeOut(`Skill Orchestrator Web UI daemon running at: ${res.displayUrl}`);
+          if (res.isRemote) {
+            writeOut(`Run "skill-orchestrator ui-url" to print your 1-click authenticated link.`);
+          }
           break;
         }
 
-        if (!isForegroundSpawn && hostFlag === '127.0.0.1') {
+        if (!isForegroundSpawn) {
           await stopExistingUiDaemonIfAny(resolvedPort);
         }
 
@@ -406,11 +434,14 @@ async function main(): Promise<void> {
           host: hostFlag,
           distDir: __dirname,
         });
-        if (shouldOpen) {
+        if (shouldOpen && !endpoint.isRemote) {
           openBrowserUrl(running.url);
         }
         writeOut(`Skill Orchestrator Web Settings Panel is running at:`);
-        writeOut(`  ${running.url}`);
+        writeOut(`  ${hostFlag === '0.0.0.0' ? endpoint.displayUrl : running.url}`);
+        if (hostFlag === '0.0.0.0') {
+          writeOut(`Token auth enabled. Run "skill-orchestrator ui-url" to print your 1-click link.`);
+        }
         writeOut(`Press Ctrl+C to stop.`);
         break;
       }

@@ -100,7 +100,7 @@ node dist/cli.js ui --open
 skill-orchestrator ui --daemon --open
 ```
 
-Откройте в браузере **`http://127.0.0.1:4789`**.
+Откройте в браузере **`http://127.0.0.1:4789`** (на удалённом сервере / VPS оркестратор автоматически слушает `0.0.0.0:4789`, генерирует защитный `uiAccessToken` с `HttpOnly`-сессией и подставляет готовую 1-клик ссылку вида `http://203.0.113.10:4789/?token=...` прямо на страницу **Plugins → Skill Orchestrator → Overview**; получить или перевыпустить ссылку из терминала можно командой `node dist/cli.js ui-url [--rotate-token]`).
 
 <p align="center">
   <img src="assets/ui-preview.png" width="880" alt="Skill Orchestrator — Apple/Tesla Liquid Glass Web UI" />
