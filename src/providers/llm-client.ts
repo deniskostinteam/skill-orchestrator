@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ResolvedProvider } from '../config/types.js';
+import { safeHttpRequest } from '../security/ssrf.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -10,6 +11,8 @@ export interface LlmJsonRequest {
   readonly systemPrompt: string;
   readonly userPrompt: string;
   readonly timeoutMs: number;
+  readonly maxTokens?: number;
+  readonly allowLoopback?: boolean;
   readonly fetchImpl?: typeof fetch;
 }
 
@@ -22,7 +25,7 @@ export function extractJsonObject<T = Record<string, unknown>>(rawText: string):
 
   try {
     const parsed = JSON.parse(candidate) as T;
-    if (parsed && typeof parsed === 'object') {
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed;
     }
   } catch {
@@ -35,7 +38,7 @@ export function extractJsonObject<T = Record<string, unknown>>(rawText: string):
     try {
       const slice = candidate.slice(firstBrace, lastBrace + 1);
       const parsed = JSON.parse(slice) as T;
-      if (parsed && typeof parsed === 'object') {
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed;
       }
     } catch {
@@ -46,17 +49,19 @@ export function extractJsonObject<T = Record<string, unknown>>(rawText: string):
 }
 
 export async function callLlmJson<T = Record<string, unknown>>(req: LlmJsonRequest): Promise<T> {
-  const fetchFn = req.fetchImpl ?? fetch;
-  let text: string;
+  if (req.provider.kind === 'local') {
+    throw new Error('Local provider does not make network LLM calls');
+  }
 
+  let text: string;
   if (req.provider.kind === 'agy') {
     text = await callAgyCli(req);
   } else if (req.provider.kind === 'gemini') {
-    text = await callGeminiApi(req, fetchFn);
+    text = await callGeminiApi(req);
   } else if (req.provider.kind === 'anthropic') {
-    text = await callAnthropicApi(req, fetchFn);
+    text = await callAnthropicApi(req);
   } else {
-    text = await callOpenAiCompatibleApi(req, fetchFn);
+    text = await callOpenAiCompatibleApi(req);
   }
 
   const parsed = extractJsonObject<T>(text);
@@ -72,23 +77,22 @@ async function callAgyCli(req: LlmJsonRequest): Promise<string> {
     throw new Error('agy binary not found');
   }
   const combinedPrompt = `${req.systemPrompt}\n\n---\n\n${req.userPrompt}\n\nRespond ONLY with a valid raw JSON object.`;
-  const effectiveTimeout = Math.max(req.timeoutMs, 24000);
-  const timeoutSec = Math.max(10, Math.floor(effectiveTimeout / 1000));
+  const effectiveTimeout = Math.max(2000, req.timeoutMs);
+  const timeoutSec = Math.max(2, Math.floor(effectiveTimeout / 1000));
+  const extraArgs = req.provider.agyArgs ?? ['--effort', 'low', '--disable-slash-commands'];
   const args = [
     '-p',
     combinedPrompt,
     '--model',
     req.model || 'gemini-4-hydrogen-low',
-    '--effort',
-    'low',
-    '--disable-slash-commands',
+    ...extraArgs,
     '--output-format',
     'text',
     '--print-timeout',
     `${timeoutSec}s`,
   ];
   const { stdout } = await execFileAsync(bin, args, {
-    timeout: effectiveTimeout + 2000,
+    timeout: effectiveTimeout + 500,
     maxBuffer: 2 * 1024 * 1024,
     env: {
       ...process.env,
@@ -98,25 +102,36 @@ async function callAgyCli(req: LlmJsonRequest): Promise<string> {
   return stdout;
 }
 
-async function callGeminiApi(req: LlmJsonRequest, fetchFn: typeof fetch): Promise<string> {
+async function callGeminiApi(req: LlmJsonRequest): Promise<string> {
   if (!req.provider.apiKey) {
     throw new Error(`Missing API key for provider "${req.provider.id}"`);
   }
   const baseURL = (req.provider.baseURL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
   const modelPath = req.model.startsWith('models/') ? req.model : `models/${req.model}`;
-  const url = `${baseURL}/${modelPath}:generateContent?key=${encodeURIComponent(req.provider.apiKey)}`;
+  const url = `${baseURL}/${modelPath}:generateContent`;
 
   const payload = {
     systemInstruction: { parts: [{ text: req.systemPrompt }] },
     contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
     generationConfig: {
-      temperature: 0.2,
       responseMimeType: 'application/json',
+      ...(req.maxTokens ? { maxOutputTokens: req.maxTokens } : {}),
     },
   };
 
-  const res = await fetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, req.timeoutMs, fetchFn);
-  const data = (await res.json()) as {
+  const bodyText = await httpPostJson(
+    url,
+    {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': req.provider.apiKey,
+    },
+    JSON.stringify(payload),
+    req.timeoutMs,
+    false,
+    req.fetchImpl,
+  );
+
+  const data = JSON.parse(bodyText) as {
     readonly candidates?: readonly {
       readonly content?: { readonly parts?: readonly { readonly text?: string }[] };
     }[];
@@ -124,39 +139,37 @@ async function callGeminiApi(req: LlmJsonRequest, fetchFn: typeof fetch): Promis
   return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
 }
 
-async function callAnthropicApi(req: LlmJsonRequest, fetchFn: typeof fetch): Promise<string> {
+async function callAnthropicApi(req: LlmJsonRequest): Promise<string> {
   if (!req.provider.apiKey) {
     throw new Error(`Missing API key for provider "${req.provider.id}"`);
   }
   const baseURL = (req.provider.baseURL || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
   const payload = {
     model: req.model,
-    max_tokens: 1400,
-    temperature: 0.2,
+    max_tokens: req.maxTokens ?? 1000,
     system: req.systemPrompt,
     messages: [{ role: 'user', content: req.userPrompt }],
   };
-  const res = await fetchJson(
+  const bodyText = await httpPostJson(
     `${baseURL}/messages`,
     {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': req.provider.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify(payload),
+      'Content-Type': 'application/json',
+      'x-api-key': req.provider.apiKey,
+      'anthropic-version': '2023-06-01',
     },
+    JSON.stringify(payload),
     req.timeoutMs,
-    fetchFn,
+    false,
+    req.fetchImpl,
   );
-  const data = (await res.json()) as {
+
+  const data = JSON.parse(bodyText) as {
     readonly content?: readonly { readonly type?: string; readonly text?: string }[];
   };
   return data.content?.filter((c) => c.type === 'text').map((c) => c.text ?? '').join('') ?? '';
 }
 
-async function callOpenAiCompatibleApi(req: LlmJsonRequest, fetchFn: typeof fetch): Promise<string> {
+async function callOpenAiCompatibleApi(req: LlmJsonRequest): Promise<string> {
   const baseURL = (req.provider.baseURL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -165,43 +178,87 @@ async function callOpenAiCompatibleApi(req: LlmJsonRequest, fetchFn: typeof fetc
   if (req.provider.apiKey) {
     headers.Authorization = `Bearer ${req.provider.apiKey}`;
   }
-  const payload: Record<string, unknown> = {
+
+  const allowLoopback = req.provider.kind === 'ollama' && req.allowLoopback !== false;
+  const basePayload: Record<string, unknown> = {
     model: req.model,
-    temperature: 0.2,
     messages: [
       { role: 'system', content: req.systemPrompt },
       { role: 'user', content: req.userPrompt },
     ],
+    ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
   };
 
-  const res = await fetchJson(
-    `${baseURL}/chat/completions`,
-    { method: 'POST', headers, body: JSON.stringify(payload) },
-    req.timeoutMs,
-    fetchFn,
-  );
-  const data = (await res.json()) as {
+  let bodyText: string;
+  try {
+    bodyText = await httpPostJson(
+      `${baseURL}/chat/completions`,
+      headers,
+      JSON.stringify({ ...basePayload, response_format: { type: 'json_object' } }),
+      req.timeoutMs,
+      allowLoopback,
+      req.fetchImpl,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.startsWith('HTTP 400')) {
+      bodyText = await httpPostJson(
+        `${baseURL}/chat/completions`,
+        headers,
+        JSON.stringify(basePayload),
+        req.timeoutMs,
+        allowLoopback,
+        req.fetchImpl,
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  const data = JSON.parse(bodyText) as {
     readonly choices?: readonly { readonly message?: { readonly content?: string } }[];
   };
   return data.choices?.[0]?.message?.content ?? '';
 }
 
-async function fetchJson(
+async function httpPostJson(
   url: string,
-  init: RequestInit,
+  headers: Readonly<Record<string, string>>,
+  body: string,
   timeoutMs: number,
-  fetchFn: typeof fetch,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchFn(url, { ...init, signal: controller.signal });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+  allowLoopback: boolean,
+  fetchImpl?: typeof fetch,
+): Promise<string> {
+  if (fetchImpl) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { ...headers },
+        body,
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+      }
+      return await res.text();
+    } finally {
+      clearTimeout(timer);
     }
-    return res;
-  } finally {
-    clearTimeout(timer);
   }
+
+  const res = await safeHttpRequest(url, {
+    method: 'POST',
+    headers,
+    body,
+    timeoutMs,
+    allowLoopback,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`HTTP ${res.status}: ${res.body.slice(0, 180)}`);
+  }
+  return res.body;
 }

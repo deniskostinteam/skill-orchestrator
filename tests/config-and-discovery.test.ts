@@ -1,116 +1,125 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
   DEFAULT_CONFIG,
-  detectProviderKind,
   expandEnvValue,
-  importOpenCodeProviders,
-  loadConfig,
-  resolveProvider,
+  importOpenCodeProvidersFromObject,
+  loadConfigStrict,
   saveConfig,
 } from '../src/config/store.js';
-import { discoverModels, isChatCapableModelId } from '../src/providers/discovery.js';
+import { isChatCapableModelId } from '../src/providers/discovery.js';
+import { callLlmJson } from '../src/providers/llm-client.js';
 
-test('config store saves with 0600 permissions and supports OpenCode custom provider format', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-cfg-'));
-  try {
-    const cfgPath = join(dir, 'config.json');
-    const opencodeSrc = join(dir, 'opencode.json');
+test('Config v1 -> v2 gentle migration preserves external providers and shifts agy default to hint/local', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'so-cfg-'));
 
-    writeFileSync(
-      opencodeSrc,
-      JSON.stringify({
-        $schema: 'https://opencode.ai/config.json',
-        provider: {
-          customgw: {
-            npm: '@ai-sdk/openai-compatible',
-            name: 'Custom Gateway',
-            options: {
-              baseURL: 'https://gateway.example.invalid/v1',
-              apiKey: '${FAKE_GW_KEY}',
-            },
-            models: {
-              'claude-sonnet-5': { name: 'Claude Sonnet 5' },
-              'gpt-6-sol': { name: 'GPT-6 Sol' },
-            },
-          },
+  const p1 = join(dir, 'v1-default.json');
+  writeFileSync(
+    p1,
+    JSON.stringify({ mode: 'smart_autopilot', activeProvider: 'agy', activeModel: 'gemini-4-hydrogen-low' }),
+    'utf8',
+  );
+  const c1 = loadConfigStrict(p1);
+  assert.equal(c1.configVersion, 2);
+  assert.equal(c1.mode, 'hint');
+  assert.equal(c1.activeProvider, 'local');
+  assert.equal(c1.activeModel, 'bm25f');
+
+  const p2 = join(dir, 'v1-custom.json');
+  writeFileSync(
+    p2,
+    JSON.stringify({
+      mode: 'smart_autopilot',
+      activeProvider: 'my-openai',
+      activeModel: 'gpt-4o-mini',
+      providers: {
+        'my-openai': { kind: 'openai', apiKey: '${OPENAI_API_KEY}' },
+      },
+    }),
+    'utf8',
+  );
+  const c2 = loadConfigStrict(p2);
+  assert.equal(c2.configVersion, 2);
+  assert.equal(c2.mode, 'rewrite');
+  assert.equal(c2.rewritePolicy, 'smart');
+  assert.equal(c2.activeProvider, 'my-openai');
+});
+
+test('Corrupt config JSON throws on loadConfigStrict and refuses saveConfig overwrite', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'so-corrupt-'));
+  const cfgPath = join(dir, 'config.json');
+  writeFileSync(cfgPath, '{not valid json', 'utf8');
+
+  assert.throws(() => loadConfigStrict(cfgPath), /Corrupt config JSON/i);
+  assert.throws(() => saveConfig({ ...DEFAULT_CONFIG }, cfgPath), /Refusing to overwrite corrupt config/i);
+});
+
+test('OpenCode import preserves activeProvider unless activateFirst=true, and expands env vars', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'so-oc-'));
+  const cfgPath = join(dir, 'config.json');
+  saveConfig({ ...DEFAULT_CONFIG }, cfgPath);
+
+  const imported = importOpenCodeProvidersFromObject(
+    {
+      provider: {
+        gateway: {
+          npm: '@ai-sdk/openai-compatible',
+          name: 'My Gateway',
+          options: { baseURL: 'https://gw.example.com/v1', apiKey: '${GW_KEY}' },
+          models: { 'model-fast': { name: 'Fast Model' } },
         },
-      }),
-      'utf8',
-    );
+      },
+    },
+    { configPath: cfgPath, activateFirst: false },
+  );
+  assert.deepEqual(imported.importedIds, ['gateway']);
 
-    const imported = importOpenCodeProviders(opencodeSrc, cfgPath);
-    assert.deepEqual(imported.importedIds, ['customgw']);
-
-    const modeBits = statSync(cfgPath).mode & 0o777;
-    assert.equal(modeBits, 0o600);
-
-    const loaded = loadConfig(cfgPath);
-    const resolved = resolveProvider(loaded, 'customgw', { FAKE_GW_KEY: 'sk-test-fake-0000' });
-    assert.equal(resolved.kind, 'openai-compatible');
-    assert.equal(resolved.baseURL, 'https://gateway.example.invalid/v1');
-    assert.equal(resolved.apiKey, 'sk-test-fake-0000');
-    assert.equal(resolved.declaredModels.length, 2);
-    assert.equal(resolved.declaredModels[0]?.id, 'claude-sonnet-5');
-
-    const saved = saveConfig({ ...DEFAULT_CONFIG, mode: 'confirm_always' }, cfgPath);
-    assert.equal(loadConfig(saved).mode, 'confirm_always');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const after = loadConfigStrict(cfgPath);
+  assert.equal(after.activeProvider, 'local');
+  assert.equal(after.providers.gateway?.baseURL, 'https://gw.example.com/v1');
+  assert.equal(expandEnvValue('${GW_KEY}', { GW_KEY: 'secret-val' }), 'secret-val');
 });
 
-test('detectProviderKind and env expansion work across major key prefixes', () => {
-  assert.equal(detectProviderKind('AIzaSyFakeKey123'), 'gemini');
-  assert.equal(detectProviderKind('sk-or-v1-fake'), 'openrouter');
-  assert.equal(detectProviderKind('sk-ant-api03-fake'), 'anthropic');
-  assert.equal(detectProviderKind('gsk_fake'), 'groq');
-  assert.equal(detectProviderKind('sk-fake-openai'), 'openai');
-  assert.equal(detectProviderKind('sk-fake', 'https://custom.invalid/v1'), 'openai-compatible');
-  assert.equal(expandEnvValue('${MY_KEY}', { MY_KEY: 'sk-test-fake-1111' }), 'sk-test-fake-1111');
-});
-
-test('model discovery filters non-chat models and gracefully falls back to declared OpenCode models when /models 404s', async () => {
+test('LLM client omits temperature and retries without response_format on HTTP 400; model filter drops embeddings', async () => {
   assert.equal(isChatCapableModelId('gpt-4o-mini'), true);
   assert.equal(isChatCapableModelId('text-embedding-3-small'), false);
   assert.equal(isChatCapableModelId('whisper-1'), false);
 
-  const mockOpenAiFetch = (async () =>
-    new Response(
-      JSON.stringify({
-        data: [
-          { id: 'gpt-4o-mini' },
-          { id: 'text-embedding-3-large' },
-          { id: 'gpt-4.1' },
-        ],
-      }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    )) as typeof fetch;
+  const seenBodies: Record<string, unknown>[] = [];
+  const mockFetch: typeof fetch = async (_url, init) => {
+    const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    seenBodies.push(parsed);
+    if (seenBodies.length === 1) {
+      return new Response('{"error":"response_format not supported"}', { status: 400 });
+    }
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
 
-  const okRes = await discoverModels({
-    kind: 'openai',
-    apiKey: 'sk-test-fake-0000',
-    fetchImpl: mockOpenAiFetch,
+  const out = await callLlmJson<{ ok: boolean }>({
+    provider: {
+      id: 'custom',
+      kind: 'openai-compatible',
+      name: 'Custom',
+      baseURL: 'https://api.example.com/v1',
+      apiKey: 'sk-test-1234',
+      declaredModels: [],
+    },
+    model: 'o3-mini',
+    systemPrompt: 'sys',
+    userPrompt: 'usr',
+    timeoutMs: 3000,
+    fetchImpl: mockFetch,
   });
-  assert.equal(okRes.models.length, 2);
-  assert.equal(okRes.models[0]?.id, 'gpt-4o-mini');
-  assert.equal(okRes.models[0]?.recommended, true);
 
-  const mock404Fetch = (async () => new Response('Not found', { status: 404 })) as typeof fetch;
-  const fallbackRes = await discoverModels({
-    providerId: 'customgw',
-    kind: 'openai-compatible',
-    baseURL: 'https://gateway.example.invalid/v1',
-    apiKey: 'sk-test-fake-0000',
-    declaredModels: [
-      { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', providerId: 'customgw', source: 'config', recommended: true },
-      { id: 'gpt-6-sol', name: 'GPT-6 Sol', providerId: 'customgw', source: 'config', recommended: false },
-    ],
-    fetchImpl: mock404Fetch,
-  });
-  assert.equal(fallbackRes.models.length, 2);
-  assert.ok(fallbackRes.warning?.includes('declared in config'));
+  assert.equal(out.ok, true);
+  assert.equal(seenBodies.length, 2);
+  assert.equal('temperature' in seenBodies[0]!, false);
+  assert.equal('response_format' in seenBodies[0]!, true);
+  assert.equal('response_format' in seenBodies[1]!, false);
 });

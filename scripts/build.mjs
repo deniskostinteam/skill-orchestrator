@@ -1,8 +1,10 @@
 import { build } from 'esbuild';
-import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const buildTests = process.argv.includes('--tests');
+const runTests = process.argv.includes('--run');
 
 mkdirSync('dist', { recursive: true });
 
@@ -28,10 +30,15 @@ for (const item of entries) {
     outfile: item.out,
     banner: { js: '#!/usr/bin/env node' },
   });
-  chmodSync(item.out, 0o755);
+  try {
+    chmodSync(item.out, 0o755);
+  } catch {
+    // Non-POSIX filesystems
+  }
 }
 
 if (buildTests) {
+  rmSync('dist-test', { recursive: true, force: true });
   mkdirSync('dist-test', { recursive: true });
   const testFiles = readdirSync('tests')
     .filter((name) => name.endsWith('.test.ts'))
@@ -43,5 +50,13 @@ if (buildTests) {
       entryPoints: testFiles,
       outdir: 'dist-test',
     });
+    if (runTests) {
+      const built = readdirSync('dist-test')
+        .filter((name) => name.endsWith('.test.js'))
+        .sort()
+        .map((name) => join('dist-test', name));
+      const res = spawnSync(process.execPath, ['--test', ...built], { stdio: 'inherit' });
+      process.exit(res.status ?? 1);
+    }
   }
 }

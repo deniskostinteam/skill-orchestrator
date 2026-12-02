@@ -1,7 +1,7 @@
 {
   "name": "skill-orchestrator",
-  "version": "1.0.0",
-  "description": "Cross-platform AI skill, plugin, and prompt orchestrator with hybrid LLM rewriting and live model discovery for Antigravity, Claude Code, Cursor, VS Code, Cline, Roo Code, OpenCode, and Codex.",
+  "version": "2.0.0",
+  "description": "Local-first BM25F skill router, opt-in LLM reranker/rewriter, Stop verification gate, and read-only MCP catalog for Antigravity, Claude Code, OpenCode, Codex, Cursor, VS Code, Cline, and Roo.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -14,6 +14,9 @@
     "dist/",
     "assets/",
     "README.md",
+    "README.ru.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "repository": {
@@ -27,7 +30,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/build.mjs --tests && node --test dist-test/*.test.js",
+    "test": "node scripts/build.mjs --tests --run",
+    "eval": "npm run build && node dist/cli.js eval",
+    "bench": "npm run build && node dist/cli.js bench",
     "map": "graphify update . && graphify export html",
     "prepublishOnly": "npm run typecheck && npm run build"
   },

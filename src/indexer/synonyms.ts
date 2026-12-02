@@ -1,101 +1,263 @@
-export interface AttachmentRule {
-  readonly kind: string;
-  readonly patterns: readonly RegExp[];
-  readonly skillBoosts: readonly string[];
-  readonly mcpBoosts: readonly string[];
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export interface SynonymRule {
+  readonly words?: readonly string[];
+  readonly prefixes?: readonly string[];
+  readonly concepts: readonly string[];
 }
 
-export const RU_EN_SYNONYMS: ReadonlyArray<readonly [RegExp, readonly string[]]> = [
-  [/презентац|слайд|выступлен|пичдек|deck/i, ['pptx', 'slides', 'presentation', 'theme-factory']],
-  [/таблиц|эксел|excel|гугл\s*таблиц|spreadsheet|csv/i, ['xlsx', 'spreadsheet', 'gdrive', 'data']],
-  [/ворд|документ|договор|инструкц|отчет|отчёт|docx/i, ['docx', 'doc-coauthoring', 'pdf']],
-  [/пдф|pdf/i, ['pdf', 'document']],
-  [/баз[аыуе]|бд|постгрес|postgres|супабейс|supabase|миграц|индекс|sql|rls|таблиц.*пользовател/i, ['supabase-postgres-best-practices', 'supabase', 'postgres-patterns', 'database-reviewer', 'supabase_mcp']],
-  [/лендинг|сайт|интерфейс|дизайн|верстк|вёрстк|экран|кнопк|ui|ux|макет|красиво|оформлен/i, ['frontend-design', 'design-taste-frontend', 'ui-ux-pro-max', 'web-design-guidelines', 'impeccable', 'shadcn']],
-  [/скриншот|картинк|изображен|референс|по\s+макет|фото.*сайт/i, ['image-to-code', 'frontend-design', 'ui-ux-pro-max', 'impeccable']],
-  [/бренд|айдентик|логотип|гайдлайн|стил[ья]/i, ['brandkit', 'theme-factory', 'brand-voice']],
-  [/компонент|shadcn|радик|tailwind|реакт|react|next\.?js|некст/i, ['shadcn', 'vercel-react-best-practices', 'react-patterns', 'frontend-patterns']],
-  [/баг|ошибк|падает|сломал|не\s+работает|дебаг|отладк|краш|исключен|traceback/i, ['systematic-debugging', 'diagnosing-bugs', 'build-error-resolver']],
-  [/тест|tdd|покрыт|юнит|e2e|playwright|проверк.*сайт/i, ['tdd', 'test-driven-development', 'webapp-testing', 'e2e-testing', 'verification-before-completion']],
-  [/ревью|проверь\s+код|аудит\s+код|перед\s+мерж|pr|pull\s*request/i, ['code-review', 'requesting-code-review', 'code-reviewer', 'security-reviewer']],
-  [/архитектур|рефакторинг|связанност|модул|доменн|сущност|схем.*данных/i, ['improve-codebase-architecture', 'codebase-design', 'domain-modeling', 'architect']],
-  [/иде[яию]|опрос|проинтервью|прожар|мозговой|штурм|обсуд/i, ['grilling', 'grill-me', 'brainstorming']],
-  [/тз|спецификац|план|карт[ау]\s+проект|разбей\s+на\s+задач|тикет|этап/i, ['to-spec', 'writing-plans', 'to-tickets', 'wayfinder', 'executing-plans']],
-  [/прототип|черновик|быстро\s+провер|mvp|демо|калькулятор|дашборд/i, ['prototype', 'web-artifacts-builder', 'generative_ui']],
-  [/проще|упрост|лишн.*код|без\s+оверинжин|yagni|ponytail/i, ['ponytail', 'code-simplifier']],
-  [/переда[йть]\s+контекст|новый\s+чат|handoff|итог\s+сесси/i, ['handoff', 'unified-memory']],
-  [/скилл|навык|плагин|найти\s+инструмент|расширен/i, ['find-skills', 'skill-creator', 'skill-scout', 'plugin']],
-  [/mcp|мсп|сервер.*инструмент|подключ.*api/i, ['mcp-builder', 'mcp-app-development', 'mcp-server-patterns']],
-  [/сео|seo|поисков|индексац|метатег/i, ['seo-audit', 'seo', 'seo-specialist']],
-  [/копирайт|текст.*сайт|продающ|лендинг.*текст|оффер|рассылк|реклам/i, ['copywriting', 'content-engine', 'marketing-agent']],
-  [/исслед|изучи\s+код|разберись|истори.*проект/i, ['research', 'code-explorer']],
-  [/научи|объясни|обучен|как\s+устроен/i, ['teach']],
-  [/безопасност|уязвимост|секрет|токен|аутентификац|авторизац|xss|sql\s*injection/i, ['security-review', 'security-reviewer']],
-  [/гугл\s*диск|google\s*drive|docs\.google\.com|drive\.google\.com/i, ['gdrive']],
-  [/субагент|параллельн|несколько\s+агент/i, ['subagent-driven-development', 'dispatching-parallel-agents', 'run-workflow']],
-  [/ветк|worktree|мерж|merge|коммит|git/i, ['using-git-worktrees', 'finishing-a-development-branch', 'git-workflow', 'conventional-commit-review']],
+/**
+ * Vendor-neutral bilingual RU/EN concept expansion with O(1) word-set & prefix matching.
+ * Zero RegExp compilation overhead and zero substring false positives
+ * ("build" != "ui", "digit" != "git", "планшет" != "план").
+ */
+export const SYNONYM_RULES: readonly SynonymRule[] = [
+  {
+    words: ['ui', 'ux', 'дизайн', 'frontend', 'css', 'tailwind', 'glassmorphism'],
+    prefixes: ['интерфейс', 'верстк', 'лендинг', 'дашборд', 'кнопк', 'макет', 'гласморф', 'стил'],
+    concepts: ['frontend', 'design', 'interface', 'ui', 'ux', 'component', 'layout', 'css'],
+  },
+  {
+    words: ['bug', 'debug', 'crash', 'error', 'exception', 'traceback', 'regression', 'fix', 'не работает'],
+    prefixes: ['баг', 'ошибк', 'сломал', 'падает', 'упал', 'отлад', 'дебаг', 'тормоз', 'завис'],
+    concepts: ['debug', 'debugging', 'diagnose', 'bug', 'fix', 'error', 'root-cause', 'systematic'],
+  },
+  {
+    words: ['tdd', 'pytest', 'vitest', 'jest', 'playwright', 'e2e', 'unit'],
+    prefixes: ['тест', 'покрыт'],
+    concepts: ['test', 'testing', 'tdd', 'verification', 'spec', 'coverage', 'e2e', 'playwright'],
+  },
+  {
+    words: ['code review', 'pr review', 'pull request', 'проверь код', 'аудит кода'],
+    prefixes: ['ревью'],
+    concepts: ['code-review', 'review', 'quality', 'audit', 'maintainability'],
+  },
+  {
+    words: ['security', 'owasp', 'xss', 'csrf', 'ssrf', 'jwt', 'oauth', 'auth'],
+    prefixes: ['безопасн', 'уязвим', 'авториз', 'аутентифик'],
+    concepts: ['security', 'audit', 'vulnerability', 'owasp', 'auth', 'review'],
+  },
+  {
+    words: ['план', 'дорожная карта', 'roadmap', 'plan', 'planning', 'architecture', 'blueprint', 'spec', 'тз'],
+    prefixes: ['спланир', 'архитектур', 'декомпоз', 'спроектир'],
+    concepts: ['plan', 'planning', 'architecture', 'design', 'spec', 'brainstorming'],
+  },
+  {
+    words: ['grill', 'brainstorm', 'council', 'tradeoff', 'разбери идею'],
+    prefixes: ['опрос', 'уточн', 'покритик', 'поспорь'],
+    concepts: ['grilling', 'brainstorming', 'interview', 'clarify', 'council'],
+  },
+  {
+    words: ['sql', 'postgres', 'postgresql', 'mysql', 'sqlite', 'supabase', 'prisma', 'бд', 'schema', 'database', 'база данных', 'базу данных'],
+    prefixes: ['миграц', 'запрос'],
+    concepts: ['postgres', 'database', 'sql', 'migration', 'schema', 'query', 'supabase'],
+  },
+  {
+    words: ['git', 'commit', 'branch', 'merge', 'rebase', 'worktree', 'github'],
+    prefixes: ['коммит', 'ветк', 'мерж', 'пулл', 'гитхаб'],
+    concepts: ['git', 'commit', 'branch', 'workflow', 'worktree', 'pr', 'conventional'],
+  },
+  {
+    words: ['docker', 'kubernetes', 'k8s', 'terraform', 'ci', 'cd', 'deploy'],
+    prefixes: ['депло', 'контейнер', 'докер'],
+    concepts: ['docker', 'deploy', 'deployment', 'kubernetes', 'ci', 'infrastructure'],
+  },
+  {
+    words: ['mcp', 'skill', 'plugin', 'hook'],
+    prefixes: ['плагин', 'скилл', 'хук'],
+    concepts: ['mcp', 'skill', 'plugin', 'customization', 'hook'],
+  },
+  {
+    words: [
+      'react', 'nextjs', 'next.js', 'vue', 'nuxt', 'vite', 'typescript', 'node', 'nodejs',
+      'express', 'nestjs', 'python', 'django', 'fastapi', 'golang', 'rust', 'swift', 'kotlin',
+      'flutter', 'laravel',
+    ],
+    concepts: ['patterns', 'framework', 'backend', 'frontend'],
+  },
+  {
+    words: ['api', 'rest', 'graphql', 'endpoint', 'backend'],
+    prefixes: ['эндпоинт', 'бэкенд'],
+    concepts: ['api', 'rest', 'backend', 'endpoint', 'design'],
+  },
+  {
+    words: ['doc', 'docs', 'documentation', 'readme', 'research'],
+    prefixes: ['документац', 'исслед'],
+    concepts: ['documentation', 'docs', 'research', 'lookup', 'context7'],
+  },
+  {
+    words: ['refactor', 'cleanup', 'dead code'],
+    prefixes: ['рефактор', 'упрост', 'почист'],
+    concepts: ['refactor', 'cleanup', 'simplify', 'code-quality'],
+  },
+  {
+    words: ['perf', 'performance', 'benchmark', 'latency'],
+    prefixes: ['оптимиз', 'производительн', 'ускор', 'бенчмарк'],
+    concepts: ['performance', 'optimize', 'benchmark', 'latency', 'profiling'],
+  },
+  {
+    words: ['seo', 'marketing'],
+    prefixes: ['маркетинг', 'контент', 'копирайт', 'пост'],
+    concepts: ['seo', 'marketing', 'content', 'copywriting'],
+  },
+  {
+    words: ['a11y', 'wcag', 'accessibility'],
+    prefixes: ['доступност'],
+    concepts: ['accessibility', 'a11y', 'wcag', 'ui'],
+  },
+  {
+    words: ['pdf', 'docx', 'xlsx', 'pptx'],
+    prefixes: ['презентац', 'таблиц'],
+    concepts: ['pdf', 'docx', 'xlsx', 'pptx', 'document'],
+  },
 ];
 
-export const MULTIMODAL_ATTACHMENT_RULES: readonly AttachmentRule[] = [
-  {
-    kind: 'image',
-    patterns: [/\.(png|jpe?g|webp|gif|svg|avif|bmp)\b/i, /\b(screenshot|mockup|wireframe|figma|макет|скриншот)\b/i],
-    skillBoosts: ['image-to-code', 'frontend-design', 'ui-ux-pro-max', 'design-taste-frontend', 'impeccable'],
-    mcpBoosts: ['mobbin_mobbin'],
-  },
-  {
-    kind: 'spreadsheet',
-    patterns: [/\.(xlsx|xls|ods)\b/i, /docs\.google\.com\/spreadsheets/i],
-    skillBoosts: ['xlsx', 'gdrive'],
-    mcpBoosts: [],
-  },
-  {
-    kind: 'word_doc',
-    patterns: [/\.(docx|doc|rtf)\b/i, /docs\.google\.com\/document/i],
-    skillBoosts: ['docx', 'doc-coauthoring', 'gdrive'],
-    mcpBoosts: [],
-  },
-  {
-    kind: 'presentation',
-    patterns: [/\.(pptx|ppt|key)\b/i, /docs\.google\.com\/presentation/i],
-    skillBoosts: ['pptx', 'theme-factory', 'gdrive'],
-    mcpBoosts: [],
-  },
-  {
-    kind: 'pdf',
-    patterns: [/\.pdf\b/i],
-    skillBoosts: ['pdf'],
-    mcpBoosts: [],
-  },
-  {
-    kind: 'database_sql',
-    patterns: [/\.sql\b/i, /migrations?\//i, /supabase\//i],
-    skillBoosts: ['supabase-postgres-best-practices', 'supabase', 'postgres-patterns'],
-    mcpBoosts: ['supabase_mcp'],
-  },
-  {
-    kind: 'react_ui',
-    patterns: [/\.(tsx|jsx)\b/i, /components\.json\b/i],
-    skillBoosts: ['vercel-react-best-practices', 'shadcn', 'web-design-guidelines', 'react-patterns'],
-    mcpBoosts: ['context7'],
-  },
-];
-
-export function detectAttachments(text: string, explicitAttachments: readonly string[] = []): readonly AttachmentRule[] {
-  const combined = `${text}\n${explicitAttachments.join('\n')}`;
-  return MULTIMODAL_ATTACHMENT_RULES.filter((rule) =>
-    rule.patterns.some((pat) => pat.test(combined)),
-  );
+function matchWord(word: string, norm: string, wordSet: ReadonlySet<string>): boolean {
+  if (word.includes(' ')) {
+    return norm.includes(` ${word} `);
+  }
+  return wordSet.has(word);
 }
 
-export function expandQueryWithSynonyms(text: string): readonly string[] {
-  const expanded = new Set<string>();
-  for (const [pattern, words] of RU_EN_SYNONYMS) {
-    if (pattern.test(text)) {
-      for (const word of words) {
-        expanded.add(word.toLowerCase());
+function matchPrefix(prefix: string, norm: string, wordList: readonly string[]): boolean {
+  if (prefix.includes(' ')) {
+    return norm.includes(` ${prefix}`);
+  }
+  for (let i = 0; i < wordList.length; i += 1) {
+    if (wordList[i]!.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+export function expandPromptConcepts(
+  prompt: string,
+  customSynonyms?: Readonly<Record<string, readonly string[]>>,
+): readonly string[] {
+  const cleaned = prompt
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[^a-zа-я0-9.+-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+
+  const norm = ` ${cleaned} `;
+  const wordList = cleaned.split(' ');
+  const wordSet = new Set(wordList);
+  const concepts = new Set<string>();
+
+  for (const rule of SYNONYM_RULES) {
+    let matched = false;
+    if (rule.words) {
+      for (const w of rule.words) {
+        if (matchWord(w, norm, wordSet)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched && rule.prefixes) {
+      for (const p of rule.prefixes) {
+        if (matchPrefix(p, norm, wordList)) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched) {
+      for (const c of rule.concepts) concepts.add(c);
+    }
+  }
+
+  if (customSynonyms) {
+    for (const [rawTrigger, extras] of Object.entries(customSynonyms)) {
+      const trigger = rawTrigger.trim().toLowerCase().replace(/ё/g, 'е');
+      if (!trigger) continue;
+      if (matchWord(trigger, norm, wordSet)) {
+        for (const extra of extras) {
+          if (extra.trim()) concepts.add(extra.trim().toLowerCase());
+        }
       }
     }
   }
-  return Array.from(expanded);
+
+  return Array.from(concepts);
+}
+
+const wsSignalCache = new Map<string, { readonly expiresAt: number; readonly signals: readonly string[] }>();
+const WS_SIGNAL_TTL_MS = 5000;
+const MAX_WS_SIGNAL_CACHE = 16;
+
+/**
+ * Inspects workspace manifest files (fast shallow checks with 5s memoization) to produce weak domain tie-breaker signals.
+ */
+export function detectWorkspaceSignals(workspacePaths: readonly string[]): readonly string[] {
+  if (workspacePaths.length === 0) return [];
+  const cacheKey = workspacePaths.join('\0');
+  const now = Date.now();
+  const cached = wsSignalCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.signals;
+  }
+
+  const signals = new Set<string>();
+
+  for (const ws of workspacePaths) {
+    if (!ws || !existsSync(ws)) continue;
+
+    const pkgPath = join(ws, 'package.json');
+    if (existsSync(pkgPath)) {
+      signals.add('nodejs');
+      try {
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+        };
+        const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+        const names = Object.keys(deps).map((k) => k.toLowerCase());
+        if (names.some((n) => n === 'typescript' || n.startsWith('@types/'))) signals.add('typescript');
+        if (names.some((n) => n === 'react' || n === 'react-dom')) signals.add('react');
+        if (names.some((n) => n === 'next')) signals.add('nextjs');
+        if (names.some((n) => n === 'vue')) signals.add('vue');
+        if (names.some((n) => n === 'nuxt')) signals.add('nuxt');
+        if (names.some((n) => n === 'vite')) signals.add('vite');
+        if (names.some((n) => n.includes('playwright'))) signals.add('playwright');
+        if (names.some((n) => n === 'prisma' || n === '@prisma/client')) signals.add('prisma');
+        if (names.some((n) => n === '@supabase/supabase-js')) signals.add('supabase');
+        if (names.some((n) => n === 'express' || n === '@nestjs/core')) signals.add('backend');
+      } catch {
+        // Ignore malformed package.json
+      }
+    }
+
+    if (existsSync(join(ws, 'tsconfig.json'))) signals.add('typescript');
+    if (existsSync(join(ws, 'pyproject.toml')) || existsSync(join(ws, 'requirements.txt'))) {
+      signals.add('python');
+      try {
+        const pyText = existsSync(join(ws, 'pyproject.toml'))
+          ? readFileSync(join(ws, 'pyproject.toml'), 'utf8').toLowerCase()
+          : readFileSync(join(ws, 'requirements.txt'), 'utf8').toLowerCase();
+        if (pyText.includes('django')) signals.add('django');
+        if (pyText.includes('fastapi')) signals.add('fastapi');
+        if (pyText.includes('pytest')) signals.add('pytest');
+      } catch {
+        // Ignore read error
+      }
+    }
+    if (existsSync(join(ws, 'Cargo.toml'))) signals.add('rust');
+    if (existsSync(join(ws, 'go.mod'))) signals.add('golang');
+    if (existsSync(join(ws, 'Dockerfile')) || existsSync(join(ws, 'docker-compose.yml'))) signals.add('docker');
+    if (existsSync(join(ws, 'composer.json'))) signals.add('laravel');
+    if (existsSync(join(ws, 'pubspec.yaml'))) signals.add('flutter');
+    if (existsSync(join(ws, 'Package.swift'))) signals.add('swift');
+  }
+
+  const out = Array.from(signals);
+  if (wsSignalCache.size >= MAX_WS_SIGNAL_CACHE) {
+    const oldest = wsSignalCache.keys().next().value;
+    if (oldest !== undefined) wsSignalCache.delete(oldest);
+  }
+  wsSignalCache.set(cacheKey, { expiresAt: now + WS_SIGNAL_TTL_MS, signals: out });
+  return out;
 }

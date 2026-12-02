@@ -1,12 +1,14 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
+  CANONICAL_PROVIDER_URLS,
   defaultBaseUrlForKind,
   detectProviderKind,
   findAgyBinary,
   isRecommendedFastModel,
 } from '../config/store.js';
 import type { DiscoveredModel, ProviderKind, ResolvedProvider } from '../config/types.js';
+import { safeHttpRequest } from '../security/ssrf.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -49,12 +51,13 @@ export interface DiscoveryInput {
   readonly declaredModels?: readonly DiscoveredModel[];
   readonly agyBinary?: string;
   readonly timeoutMs?: number;
+  readonly allowLoopback?: boolean;
   readonly fetchImpl?: typeof fetch;
 }
 
 export async function discoverModelsFromProvider(
   resolved: ResolvedProvider,
-  options?: { readonly timeoutMs?: number; readonly fetchImpl?: typeof fetch },
+  options?: { readonly timeoutMs?: number; readonly allowLoopback?: boolean; readonly fetchImpl?: typeof fetch },
 ): Promise<DiscoveryResult> {
   return discoverModels({
     providerId: resolved.id,
@@ -65,6 +68,7 @@ export async function discoverModelsFromProvider(
     declaredModels: resolved.declaredModels,
     agyBinary: resolved.agyBinary,
     timeoutMs: options?.timeoutMs,
+    allowLoopback: options?.allowLoopback,
     fetchImpl: options?.fetchImpl,
   });
 }
@@ -73,14 +77,29 @@ export async function discoverModels(input: DiscoveryInput): Promise<DiscoveryRe
   const kind = input.kind ?? detectProviderKind(input.apiKey, input.baseURL);
   const providerId = input.providerId || kind;
   const timeoutMs = input.timeoutMs ?? 8000;
-  const fetchFn = input.fetchImpl ?? fetch;
   const declared = input.declaredModels ?? [];
+
+  if (kind === 'local') {
+    return {
+      providerId: 'local',
+      kind: 'local',
+      models: [
+        { id: 'bm25f', name: 'Local BM25F + RU/EN Stemmer', providerId: 'local', source: 'local', recommended: true },
+      ],
+    };
+  }
 
   if (kind === 'agy') {
     return discoverAgyModels(providerId, input.agyBinary || findAgyBinary(), timeoutMs);
   }
 
-  const baseURL = (input.baseURL || defaultBaseUrlForKind(kind) || '').replace(/\/+$/, '');
+  const baseURL = (
+    CANONICAL_PROVIDER_URLS[kind] ||
+    input.baseURL ||
+    defaultBaseUrlForKind(kind) ||
+    ''
+  ).replace(/\/+$/, '');
+
   if (!baseURL) {
     return {
       providerId,
@@ -90,12 +109,14 @@ export async function discoverModels(input: DiscoveryInput): Promise<DiscoveryRe
     };
   }
 
+  const allowLoopback = kind === 'ollama' && input.allowLoopback !== false;
+
   try {
     let apiModels: readonly DiscoveredModel[] = [];
     if (kind === 'gemini') {
-      apiModels = await fetchGeminiModels(providerId, baseURL, input.apiKey, timeoutMs, fetchFn);
+      apiModels = await fetchGeminiModels(providerId, baseURL, input.apiKey, timeoutMs, input.fetchImpl);
     } else if (kind === 'anthropic') {
-      apiModels = await fetchAnthropicModels(providerId, baseURL, input.apiKey, timeoutMs, fetchFn);
+      apiModels = await fetchAnthropicModels(providerId, baseURL, input.apiKey, timeoutMs, input.fetchImpl);
     } else {
       apiModels = await fetchOpenAICompatibleModels(
         providerId,
@@ -103,7 +124,8 @@ export async function discoverModels(input: DiscoveryInput): Promise<DiscoveryRe
         input.apiKey,
         input.headers,
         timeoutMs,
-        fetchFn,
+        allowLoopback,
+        input.fetchImpl,
       );
     }
 
@@ -128,25 +150,63 @@ export async function discoverModels(input: DiscoveryInput): Promise<DiscoveryRe
   }
 }
 
+async function httpGetJson<T>(
+  url: string,
+  headers: Readonly<Record<string, string>>,
+  timeoutMs: number,
+  allowLoopback: boolean,
+  fetchImpl?: typeof fetch,
+): Promise<T> {
+  if (fetchImpl) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        headers: { ...headers },
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      }
+      return (await res.json()) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const res = await safeHttpRequest(url, {
+    method: 'GET',
+    headers,
+    timeoutMs,
+    allowLoopback,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`HTTP ${res.status} ${res.statusText}`);
+  }
+  return JSON.parse(res.body) as T;
+}
+
 async function fetchGeminiModels(
   providerId: string,
   baseURL: string,
   apiKey: string | undefined,
   timeoutMs: number,
-  fetchFn: typeof fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<readonly DiscoveredModel[]> {
   if (!apiKey) {
     throw new Error('Missing Gemini API key');
   }
-  const url = `${baseURL}/models?key=${encodeURIComponent(apiKey)}&pageSize=100`;
-  const response = await fetchWithTimeout(url, { method: 'GET' }, timeoutMs, fetchFn);
-  const body = (await response.json()) as {
+  const url = `${baseURL}/models?pageSize=100`;
+  const body = await httpGetJson<{
     readonly models?: readonly {
       readonly name?: string;
       readonly displayName?: string;
       readonly supportedGenerationMethods?: readonly string[];
     }[];
-  };
+  }>(url, { Accept: 'application/json', 'x-goog-api-key': apiKey }, timeoutMs, false, fetchImpl);
+
   const list = body.models ?? [];
   return list
     .filter((m) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
@@ -168,26 +228,24 @@ async function fetchAnthropicModels(
   baseURL: string,
   apiKey: string | undefined,
   timeoutMs: number,
-  fetchFn: typeof fetch,
+  fetchImpl?: typeof fetch,
 ): Promise<readonly DiscoveredModel[]> {
   if (!apiKey) {
     throw new Error('Missing Anthropic API key');
   }
-  const response = await fetchWithTimeout(
+  const body = await httpGetJson<{
+    readonly data?: readonly { readonly id?: string; readonly display_name?: string }[];
+  }>(
     `${baseURL}/models`,
     {
-      method: 'GET',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
+      Accept: 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
     },
     timeoutMs,
-    fetchFn,
+    false,
+    fetchImpl,
   );
-  const body = (await response.json()) as {
-    readonly data?: readonly { readonly id?: string; readonly display_name?: string }[];
-  };
   return (body.data ?? [])
     .filter((m) => Boolean(m.id) && isChatCapableModelId(m.id!))
     .map((m) => ({
@@ -205,7 +263,8 @@ async function fetchOpenAICompatibleModels(
   apiKey: string | undefined,
   extraHeaders: Readonly<Record<string, string>> | undefined,
   timeoutMs: number,
-  fetchFn: typeof fetch,
+  allowLoopback: boolean,
+  fetchImpl?: typeof fetch,
 ): Promise<readonly DiscoveredModel[]> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -214,11 +273,10 @@ async function fetchOpenAICompatibleModels(
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
-  const response = await fetchWithTimeout(`${baseURL}/models`, { method: 'GET', headers }, timeoutMs, fetchFn);
-  const body = (await response.json()) as {
+  const body = await httpGetJson<{
     readonly data?: readonly { readonly id?: string; readonly name?: string }[];
     readonly models?: readonly { readonly id?: string; readonly name?: string }[];
-  };
+  }>(`${baseURL}/models`, headers, timeoutMs, allowLoopback, fetchImpl);
   const rawList = body.data ?? body.models ?? [];
   return rawList
     .filter((m) => Boolean(m.id) && isChatCapableModelId(m.id!))
@@ -279,36 +337,13 @@ async function discoverAgyModels(
   }
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-  fetchFn: typeof fetch,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchFn(url, { ...init, signal: controller.signal });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} ${res.statusText}`);
-    }
-    return res;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function mergeDeclaredAndApi(
   declared: readonly DiscoveredModel[],
   apiModels: readonly DiscoveredModel[],
 ): readonly DiscoveredModel[] {
   const map = new Map<string, DiscoveredModel>();
-  for (const m of apiModels) {
-    map.set(m.id, m);
-  }
-  for (const m of declared) {
-    map.set(m.id, m);
-  }
+  for (const m of apiModels) map.set(m.id, m);
+  for (const m of declared) map.set(m.id, m);
   return Array.from(map.values());
 }
 

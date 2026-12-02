@@ -4,11 +4,11 @@ dist-test/
 .env
 .env.*
 *.local.json
-*secret*
+*.secret.json
+.secrets.*
+*.bak
 *.log
 .DS_Store
 coverage/
-graphify-out/cache/
-graphify-out/.graphify_*
-graphify-out/.needs_update
-graphify-out/cost.json
+graphify-out/
+.gitattributes
